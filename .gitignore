@@ -1,0 +1,25 @@
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+# Runtime data and generated artifacts
+/storage/
+/output/
+/run/
+/Installer/build/
+/Installer/cache/
+/Installer/Output/
+node_modules/
+dist/
+# Local configuration and credentials
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.db
+*.sqlite*
+*.log

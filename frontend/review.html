@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review &amp; Takeoff · Trace PDF</title>
+  <script>
+    // Apply the saved theme before first paint so the workspace never flashes the wrong colours.
+    try { const t = localStorage.getItem("trace-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <link rel="stylesheet" href="/css/page-thumbnails.css">
+  <link rel="stylesheet" href="/css/review.css">
+  <script src="/js/page-thumbnails.js" defer></script>
+  <script src="/js/review/app.js" type="module"></script>
+</head>
+<body class="rv">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-select" viewBox="0 0 20 20"><path d="M5 3l10 6.5-4.6 1 2.6 5-2 1-2.6-5L5 15z"/></symbol>
+    <symbol id="i-pan" viewBox="0 0 20 20"><path d="M7 10V4.5a1.2 1.2 0 012.4 0V9m0-1V3.3a1.2 1.2 0 012.4 0V9m0-.5V4.5a1.2 1.2 0 012.4 0V11c0 3.3-2.3 6-5.4 6-2 0-3.2-.8-4.4-2.4L3.6 12a1.2 1.2 0 011.9-1.4L7 12"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 20 20"><path d="M7 5L3 9l4 4M3 9h9a5 5 0 010 10h-2"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 20 20"><path d="M13 5l4 4-4 4m4-4H8a5 5 0 000 10h2"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M13 4H4.5A1.5 1.5 0 003 5.5V14"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="14" rx="1.5"/><path d="M7.5 4V2.5h5V4M7 9h6M7 12h6M7 15h3"/></symbol>
+    <symbol id="i-delete" viewBox="0 0 20 20"><path d="M4 6h12M8 6V3.5h4V6m-6 0l.8 11h6.4L14 6M8.5 9v5.5m3-5.5v5.5"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><rect x="7" y="7" width="6" height="6"/></symbol>
+    <symbol id="i-zoomin" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.5 12.5L17 17M6 8.5h5M8.5 6v5"/></symbol>
+    <symbol id="i-zoomout" viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.5 12.5L17 17M6 8.5h5"/></symbol>
+    <symbol id="i-open" viewBox="0 0 20 20"><path d="M2.5 16V4.5h5l1.5 2h8.5V16zM10 9v5m-2.2-2.2L10 9l2.2 2.2"/></symbol>
+    <symbol id="i-text" viewBox="0 0 20 20"><path d="M4 5V3.5h12V5M10 3.5V16.5M7.5 16.5h5"/></symbol>
+    <symbol id="i-callout" viewBox="0 0 20 20"><rect x="8" y="2.5" width="9.5" height="6.5" rx="1"/><path d="M8 9L3 17m0 0l.6-3.4M3 17l3-1.7"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 20 20"><path d="M4 7a2 2 0 013-2.4A2 2 0 0110.5 4a2 2 0 013.5.8A2 2 0 0116.6 8a2 2 0 01-.1 3.6 2 2 0 01-2 3.1 2 2 0 01-3.5.8 2 2 0 01-3.4-.2 2 2 0 01-3.2-2 2 2 0 01-1-3.4A2 2 0 014 7z"/></symbol>
+    <symbol id="i-rect" viewBox="0 0 20 20"><rect x="3" y="5" width="14" height="10" rx=".5"/></symbol>
+    <symbol id="i-ellipse" viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="5.5"/></symbol>
+    <symbol id="i-polygon" viewBox="0 0 20 20"><path d="M10 2.5l7 5-2.7 9H5.7L3 7.5z"/></symbol>
+    <symbol id="i-line" viewBox="0 0 20 20"><path d="M3.5 16.5l13-13"/><circle cx="3.5" cy="16.5" r="1.2"/><circle cx="16.5" cy="3.5" r="1.2"/></symbol>
+    <symbol id="i-polyline" viewBox="0 0 20 20"><path d="M2.5 15l5-8 4.5 6 5.5-9"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 20 20"><path d="M3.5 16.5l13-13m0 0H10m6.5 0V10"/></symbol>
+    <symbol id="i-highlight" viewBox="0 0 20 20"><path d="M12.5 3l4.5 4.5-7 7H5.5v-4.5zM3 17h14"/></symbol>
+    <symbol id="i-scale" viewBox="0 0 20 20"><path d="M2.5 7.5h15v5h-15zM5.5 7.5v2.5M8.5 7.5v1.5M11.5 7.5v2.5M14.5 7.5v1.5"/></symbol>
+    <symbol id="i-calibrate" viewBox="0 0 20 20"><path d="M3 14L14 3M3 14l3-.5M3 14l.5-3M14 3l-3 .5M14 3l-.5 3M8 17h9"/><circle cx="17" cy="14" r="1.6"/></symbol>
+    <symbol id="i-region" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" stroke-dasharray="2.5 2"/><path d="M6 12.5h8M6 11v3M14 11v3"/></symbol>
+    <symbol id="i-length" viewBox="0 0 20 20"><path d="M2.5 10h15M2.5 6.5v7M17.5 6.5v7M5 10l2-1.6M5 10l2 1.6M15 10l-2-1.6M15 10l-2 1.6"/></symbol>
+    <symbol id="i-polylength" viewBox="0 0 20 20"><path d="M2.5 15.5L7 6l5 7 5.5-9"/><circle cx="2.5" cy="15.5" r="1.3"/><circle cx="7" cy="6" r="1.3"/><circle cx="12" cy="13" r="1.3"/><circle cx="17.5" cy="4" r="1.3"/></symbol>
+    <symbol id="i-area" viewBox="0 0 20 20"><path d="M3 4h9v5h5v7H3z" fill="currentColor" fill-opacity=".25"/></symbol>
+    <symbol id="i-perimeter" viewBox="0 0 20 20"><path d="M3 4h9v5h5v7H3z" stroke-dasharray="2.6 1.8"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 20 20"><path d="M3 7l7-3.5L17 7v7l-7 3.5L3 14zM3 7l7 3.5L17 7M10 10.5v7"/></symbol>
+    <symbol id="i-count" viewBox="0 0 20 20"><circle cx="6" cy="7" r="3"/><circle cx="14" cy="7" r="3"/><circle cx="10" cy="14.5" r="3"/></symbol>
+    <symbol id="i-angle" viewBox="0 0 20 20"><path d="M3 16.5h14M3 16.5L14 4M8.5 16.5a5.5 5.5 0 00-1.8-4"/></symbol>
+    <symbol id="i-radius" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 10l5-5"/><circle cx="10" cy="10" r=".8"/></symbol>
+    <symbol id="i-diameter" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M5 15L15 5"/></symbol>
+    <symbol id="i-dimension" viewBox="0 0 20 20"><path d="M3 4v12M17 4v12M3 8h14M5 8l1.5-1.2M5 8l1.5 1.2M15 8l-1.5-1.2M15 8l-1.5 1.2"/></symbol>
+    <symbol id="i-spot" viewBox="0 0 20 20"><path d="M10 2.5v15M2.5 10h15"/><circle cx="10" cy="10" r="3.5"/></symbol>
+    <symbol id="i-theme" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 000 13z" fill="currentColor"/></symbol>
+    <symbol id="i-pages" viewBox="0 0 20 20"><rect x="2.5" y="3" width="5" height="6.5"/><rect x="2.5" y="11" width="5" height="6"/><path d="M10 3h7.5v14H10"/></symbol>
+    <symbol id="i-props" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="9" cy="15" r="1.6"/></symbol>
+    <symbol id="i-list" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13"/><path d="M2.5 7.5h15M2.5 11.5h15M7 7.5v9"/></symbol>
+    <symbol id="i-keys" viewBox="0 0 20 20"><rect x="2" y="5" width="16" height="10" rx="1.5"/><path d="M5 8h1M8 8h1M11 8h1M14 8h1M5 11.5h10"/></symbol>
+    <symbol id="i-export" viewBox="0 0 20 20"><path d="M10 3v9m-3.5-3.5L10 12l3.5-3.5M3.5 13v3.5h13V13"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 20 20"><path d="M6 8l4 4 4-4"/></symbol>
+  </defs>
+</svg>
+
+<header class="rv-appbar">
+  <a class="rv-brand" href="/">Trace PDF</a>
+  <nav class="rv-nav" aria-label="Trace PDF tools">
+    <a href="/">All tools</a><a href="/review.html" aria-current="page">Review &amp; Takeoff</a>
+    <a href="/overlay.html">Overlay Pages</a><a href="/markup.html">Markup Comparison</a>
+  </nav>
+  <span id="rv-docname" class="rv-docname"></span>
+  <button class="rv-iconbtn" type="button" data-command="theme" title="Light / dark theme"><svg><use href="#i-theme"/></svg></button>
+</header>
+
+<div class="rv-ribbon" role="toolbar" aria-label="Ribbon">
+  <div class="rv-tabs" role="tablist">
+    <button role="tab" type="button" data-tab="home" aria-selected="true">Home</button>
+    <button role="tab" type="button" data-tab="markup" aria-selected="false">Markup</button>
+    <button role="tab" type="button" data-tab="measure" aria-selected="false">Measure</button>
+    <button role="tab" type="button" data-tab="view" aria-selected="false">View</button>
+  </div>
+  <div class="rv-panels">
+    <div class="rv-tabpanel" data-panel="home">
+      <div class="rv-group"><div class="rv-tools">
+        <button type="button" data-command="open" class="rv-big"><svg><use href="#i-open"/></svg>Open PDF</button>
+      </div><span>File</span></div>
+      <div class="rv-group"><div class="rv-tools">
+        <button type="button" data-tool="select" title="Select (V)" class="rv-big"><svg><use href="#i-select"/></svg>Select</button>
+        <button type="button" data-tool="pan" title="Hand / pan (H, or hold Space)" class="rv-big"><svg><use href="#i-pan"/></svg>Hand</button>
+      </div><span>Tools</span></div>
+      <div class="rv-group"><div class="rv-tools rv-grid">
+        <button type="button" data-command="undo" title="Undo (Ctrl+Z)"><svg><use href="#i-undo"/></svg>Undo</button>
+        <button type="button" data-command="redo" title="Redo (Ctrl+Y)"><svg><use href="#i-redo"/></svg>Redo</button>
+        <button type="button" data-command="copy" title="Copy (Ctrl+C)"><svg><use href="#i-copy"/></svg>Copy</button>
+        <button type="button" data-command="paste" title="Paste (Ctrl+V)"><svg><use href="#i-paste"/></svg>Paste</button>
+        <button type="button" data-command="delete" title="Delete (Del)"><svg><use href="#i-delete"/></svg>Delete</button>
+      </div><span>Edit</span></div>
+      <div class="rv-group"><div class="rv-tools rv-grid">
+        <button type="button" data-command="fit" title="Fit page (F)"><svg><use href="#i-fit"/></svg>Fit</button>
+        <button type="button" data-command="zoomin" title="Zoom in (+)"><svg><use href="#i-zoomin"/></svg>Zoom in</button>
+        <button type="button" data-command="zoomout" title="Zoom out (−)"><svg><use href="#i-zoomout"/></svg>Zoom out</button>
+      </div><span>Navigate</span></div>
+    </div>
+    <div class="rv-tabpanel" data-panel="markup" hidden>
+      <div class="rv-group"><div class="rv-tools">
+        <button type="button" data-tool="label" title="Text (T)" class="rv-big"><svg><use href="#i-text"/></svg>Text</button>
+        <button type="button" data-tool="leader" title="Callout (Q)" class="rv-big"><svg><use href="#i-callout"/></svg>Callout</button>
+        <button type="button" data-tool="cloud" title="Cloud (C)" class="rv-big"><svg><use href="#i-cloud"/></svg>Cloud</button>
+      </div><span>Annotate</span></div>
+      <div class="rv-group"><div class="rv-tools rv-grid">
+        <button type="button" data-tool="rectangle" title="Rectangle (B)"><svg><use href="#i-rect"/></svg>Rectangle</button>
+        <button type="button" data-tool="ellipse" title="Ellipse (E)"><svg><use href="#i-ellipse"/></svg>Ellipse</button>
+        <button type="button" data-tool="polygon" title="Polygon (G)"><svg><use href="#i-polygon"/></svg>Polygon</button>
+        <button type="button" data-tool="line" title="Line (J)"><svg><use href="#i-line"/></svg>Line</button>
+        <button type="button" data-tool="polyline" title="Polyline (Y)"><svg><use href="#i-polyline"/></svg>Polyline</button>
+        <button type="button" data-tool="arrow" title="Arrow (W)"><svg><use href="#i-arrow"/></svg>Arrow</button>
+      </div><span>Shapes</span></div>
+      <div class="rv-group"><div class="rv-tools">
+        <button type="button" data-tool="highlight" title="Highlight (I)" class="rv-big"><svg><use href="#i-highlight"/></svg>Highlight</button>
+      </div><span>Highlight</span></div>
+    </div>
+    <div class="rv-tabpanel" data-panel="measure" hidden>
+      <div class="rv-group"><div class="rv-tools">
+        <button type="button" data-command="scale" title="Set a drawing scale such as 1/4&quot; = 1'-0&quot; or 1:100" class="rv-big"><svg><use href="#i-scale"/></svg>Set scale</button>
+        <button type="button" data-tool="calibrate" title="Calibrate from a known dimension (K)" class="rv-big"><svg><use href="#i-calibrate"/></svg>Calibrate</button>
+        <button type="button" data-tool="region" title="Scale region / viewport" class="rv-big"><svg><use href="#i-region"/></svg>Region</button>
+      </div><span>Scale</span></div>
+      <div class="rv-group"><div class="rv-tools">
+        <button type="button" data-tool="length" title="Length (L)" class="rv-big"><svg><use href="#i-length"/></svg>Length</button>
+        <button type="button" data-tool="polylength" title="Polylength (P)" class="rv-big"><svg><use href="#i-polylength"/></svg>Polylength</button>
+        <button type="button" data-tool="area" title="Area (A)" class="rv-big"><svg><use href="#i-area"/></svg>Area</button>
+        <button type="button" data-tool="perimeter" title="Perimeter (R)" class="rv-big"><svg><use href="#i-perimeter"/></svg>Perimeter</button>
+        <button type="button" data-tool="volume" title="Volume (U)" class="rv-big"><svg><use href="#i-volume"/></svg>Volume</button>
+        <button type="button" data-tool="count" title="Count (N)" class="rv-big"><svg><use href="#i-count"/></svg>Count</button>
+      </div><span>Takeoff</span></div>
+      <div class="rv-group rv-depth"><div class="rv-tools rv-fields">
+        <label for="rv-depth">Volume depth</label>
+        <span><input id="rv-depth" type="number" min="0" step="any" value="150"><select id="rv-depth-unit"><option>mm</option><option>cm</option><option>m</option><option>in</option><option>ft</option></select></span>
+      </div><span>Volume</span></div>
+      <div class="rv-group"><div class="rv-tools rv-grid">
+        <button type="button" data-tool="dimension" title="Dimension"><svg><use href="#i-dimension"/></svg>Dimension</button>
+        <button type="button" data-tool="angular" title="Angle"><svg><use href="#i-angle"/></svg>Angle</button>
+        <button type="button" data-tool="radius" title="Radius"><svg><use href="#i-radius"/></svg>Radius</button>
+        <button type="button" data-tool="diameter" title="Diameter"><svg><use href="#i-diameter"/></svg>Diameter</button>
+        <button type="button" data-tool="coordinate" title="Spot coordinate"><svg><use href="#i-spot"/></svg>Spot</button>
+      </div><span>More</span></div>
+    </div>
+    <div class="rv-tabpanel" data-panel="view" hidden>
+      <div class="rv-group"><div class="rv-tools">
+        <button type="button" data-command="toggle-pages" class="rv-big" aria-pressed="true"><svg><use href="#i-pages"/></svg>Pages</button>
+        <button type="button" data-command="toggle-props" class="rv-big" aria-pressed="true"><svg><use href="#i-props"/></svg>Properties</button>
+        <button type="button" data-command="toggle-dock" class="rv-big" aria-pressed="true"><svg><use href="#i-list"/></svg>Markups list</button>
+      </div><span>Panels</span></div>
+      <div class="rv-group"><div class="rv-tools rv-checks">
+        <label><input type="checkbox" data-snap="1" checked> Endpoint</label>
+        <label><input type="checkbox" data-snap="2" checked> Midpoint</label>
+        <label><input type="checkbox" data-snap="32" checked> Intersection</label>
+        <label><input type="checkbox" data-snap="16" checked> Vertex</label>
+        <label><input type="checkbox" data-snap="4" checked> Center</label>
+      </div><span>Object snap (F3)</span></div>
+      <div class="rv-group"><div class="rv-tools">
+        <button type="button" data-command="theme" class="rv-big"><svg><use href="#i-theme"/></svg>Theme</button>
+        <button type="button" data-command="shortcuts" class="rv-big"><svg><use href="#i-keys"/></svg>Shortcuts</button>
+      </div><span>Workspace</span></div>
+    </div>
+  </div>
+</div>
+
+<main class="rv-main">
+  <aside id="rv-pages" class="rv-side rv-left pdf-pages" aria-label="Pages">
+    <div class="pdf-pages-head"><strong>Pages</strong>
+      <form class="pdf-pages-jump" hidden><input type="number" name="page" min="1" aria-label="Go to page number" required><button type="submit">Go</button></form>
+    </div>
+    <div class="pdf-pages-list"></div>
+  </aside>
+
+  <section class="rv-canvas-wrap" aria-label="Drawing">
+    <div id="rv-viewport" class="rv-viewport" tabindex="0" aria-label="PDF drawing canvas"></div>
+    <div id="rv-hud" class="rv-hud" hidden></div>
+    <div id="rv-empty" class="rv-empty">
+      <svg><use href="#i-open"/></svg>
+      <h1>Open a PDF drawing</h1>
+      <p>Drop a PDF here or choose one (up to 200 pages, 150 MiB). Markups, scales and quantities are saved on this computer.</p>
+      <button type="button" class="rv-primary" data-command="open">Choose PDF</button>
+    </div>
+    <p id="rv-page-status" class="rv-page-status" role="status"></p>
+    <div id="rv-toast" class="rv-toast" role="alert" hidden></div>
+  </section>
+
+  <aside id="rv-props" class="rv-side rv-right" aria-label="Properties">
+    <header><h2>Properties</h2></header>
+    <div id="rv-props-body" class="rv-props-body"></div>
+  </aside>
+</main>
+
+<section id="rv-dock" class="rv-dock" aria-label="Markups and takeoff list">
+  <div class="rv-dock-resize" title="Drag to resize"></div>
+  <div class="rv-dock-bar">
+    <strong>Markups list</strong>
+    <input id="rv-filter" type="search" placeholder="Filter subject, comment, author" aria-label="Filter markups">
+    <select id="rv-filter-status" aria-label="Status filter"><option value="">All statuses</option><option>Open</option><option>In Review</option><option>Resolved</option><option>Rejected</option></select>
+    <select id="rv-filter-type" aria-label="Type filter"><option value="">All types</option><option value="measure">Measurements</option><option value="markup">Markups</option></select>
+    <select id="rv-filter-scope" aria-label="Pages"><option value="all">All pages</option><option value="page">Current page</option></select>
+    <label class="rv-inline"><input id="rv-show-totals" type="checkbox"> Totals</label>
+    <span class="rv-spacer"></span>
+    <span id="rv-dock-count" class="rv-muted"></span>
+    <a id="rv-export-csv" class="rv-btn" href="#" download><svg><use href="#i-export"/></svg>CSV</a>
+    <a id="rv-export-xlsx" class="rv-btn" href="#" download><svg><use href="#i-export"/></svg>Excel</a>
+    <button type="button" class="rv-iconbtn" data-command="toggle-dock" title="Collapse"><svg><use href="#i-chevron"/></svg></button>
+  </div>
+  <div class="rv-dock-body">
+    <table class="rv-table" id="rv-table">
+      <thead><tr>
+        <th data-sort="index">#</th><th data-sort="page">Page</th><th data-sort="kind">Type</th><th data-sort="name">Subject</th>
+        <th data-sort="value" class="rv-num">Quantity</th><th data-sort="scale">Scale</th><th data-sort="status">Status</th>
+        <th data-sort="author">Author</th><th data-sort="created">Date</th><th data-sort="comment">Comment</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+    <table class="rv-table rv-totals" id="rv-totals" hidden>
+      <thead><tr><th>Subject</th><th>Type</th><th class="rv-num">Total</th><th>Items</th></tr></thead><tbody></tbody>
+    </table>
+    <p id="rv-dock-empty" class="rv-muted rv-dock-empty">Markups and measurements appear here.</p>
+  </div>
+</section>
+
+<footer class="rv-status">
+  <span id="rv-coords" class="rv-mono">X — Y —</span>
+  <label>Scale <select id="rv-scale" aria-label="Active scale"></select></label>
+  <label>Units <select id="rv-units" aria-label="Display units"></select></label>
+  <button type="button" id="rv-snap" class="rv-toggle" aria-pressed="true" title="Object snap (F3)">SNAP</button>
+  <button type="button" id="rv-ortho" class="rv-toggle" aria-pressed="false" title="Ortho lock (F8, or hold Shift)">ORTHO</button>
+  <span id="rv-snapinfo" class="rv-muted"></span>
+  <span class="rv-spacer"></span>
+  <span id="rv-tool-hint" class="rv-muted"></span>
+  <span id="rv-zoom" class="rv-mono"></span>
+  <span id="rv-save" class="rv-muted"></span>
+</footer>
+
+<input id="rv-file" type="file" accept="application/pdf,.pdf" hidden>
+
+<dialog id="rv-scale-dialog" class="rv-dialog">
+  <form method="dialog">
+    <h2 id="rv-scale-title">Set scale</h2>
+    <fieldset id="rv-scale-measured" class="rv-field">
+      <legend>Known distance between the picked points</legend>
+      <p id="rv-scale-span" class="rv-muted"></p>
+      <span class="rv-row"><input id="rv-scale-distance" type="number" min="0" step="any" aria-label="Real distance">
+        <select id="rv-scale-unit" aria-label="Unit"><option>m</option><option>mm</option><option>cm</option><option>ft</option><option>in</option></select></span>
+      <small>Feet and inches: enter 12.5 ft, or switch to in.</small>
+    </fieldset>
+    <fieldset id="rv-scale-preset" class="rv-field">
+      <legend>Drawing scale</legend>
+      <select id="rv-scale-select" aria-label="Preset drawing scale"></select>
+      <input id="rv-scale-custom" type="text" placeholder="Custom, e.g. 1:75 or 3/16&quot; = 1'-0&quot;" aria-label="Custom scale">
+    </fieldset>
+    <label class="rv-field">Name <input id="rv-scale-name" type="text" maxlength="80"></label>
+    <label class="rv-field" id="rv-scale-apply-row">Apply to
+      <select id="rv-scale-apply"><option value="page">This page</option><option value="all">All pages</option></select></label>
+    <p id="rv-scale-error" class="rv-error" role="alert" hidden></p>
+    <menu><button value="cancel" type="submit" formnovalidate>Cancel</button><button id="rv-scale-ok" class="rv-primary" value="ok" type="submit">Apply scale</button></menu>
+  </form>
+</dialog>
+
+<dialog id="rv-keys-dialog" class="rv-dialog rv-keys">
+  <form method="dialog">
+    <h2>Keyboard shortcuts</h2>
+    <div class="rv-keygrid">
+      <span><kbd>V</kbd> Select</span><span><kbd>H</kbd> / hold <kbd>Space</kbd> Pan</span><span><kbd>Esc</kbd> Cancel / Select</span>
+      <span><kbd>K</kbd> Calibrate</span><span><kbd>L</kbd> Length</span><span><kbd>P</kbd> Polylength</span>
+      <span><kbd>A</kbd> Area</span><span><kbd>R</kbd> Perimeter</span><span><kbd>U</kbd> Volume</span>
+      <span><kbd>N</kbd> Count</span><span><kbd>T</kbd> Text</span><span><kbd>Q</kbd> Callout</span>
+      <span><kbd>C</kbd> Cloud</span><span><kbd>B</kbd> Rectangle</span><span><kbd>E</kbd> Ellipse</span>
+      <span><kbd>G</kbd> Polygon</span><span><kbd>J</kbd> Line</span><span><kbd>Y</kbd> Polyline</span>
+      <span><kbd>W</kbd> Arrow</span><span><kbd>I</kbd> Highlight</span><span><kbd>F</kbd> Fit page</span>
+      <span><kbd>Enter</kbd> / double-click / right-click Finish</span><span><kbd>Backspace</kbd> Remove last point</span><span><kbd>Del</kbd> Delete selected</span>
+      <span><kbd>Shift</kbd> hold Ortho 0/45/90°</span><span><kbd>F8</kbd> Ortho lock</span><span><kbd>F3</kbd> Snap on/off</span>
+      <span><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd> Undo / Redo</span><span><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>V</kbd> Copy / Paste</span><span><kbd>PgUp</kbd> / <kbd>PgDn</kbd> Page</span>
+      <span><kbd>+</kbd> / <kbd>−</kbd> Zoom</span><span>Middle or right drag Pan</span><span><kbd>?</kbd> This list</span>
+    </div>
+    <menu><button class="rv-primary" type="submit">Close</button></menu>
+  </form>
+</dialog>
+</body>
+</html>

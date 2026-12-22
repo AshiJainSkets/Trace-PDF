@@ -1,0 +1,7 @@
+/* "Drawing" menu on Markup Comparison and Overlay Pages; opens the sheet in Review & Takeoff. */
+.drawing-nav { position:relative; display:inline-block; }
+.drawing-nav-button { background:#213a51; color:#fff; border:1px solid #49657d; border-radius:5px; cursor:pointer; font:inherit; padding:.42rem .72rem; }
+.drawing-nav-button:hover, .drawing-nav-button[aria-expanded="true"] { background:#28645e; border-color:#6caa9e; }
+.drawing-menu { position:absolute; z-index:50; top:calc(100% + 4px); left:0; min-width:300px; display:grid; padding:4px; background:#fff; border:1px solid #b8c7d2; border-radius:6px; box-shadow:0 10px 26px #0003; }
+.drawing-menu button, .drawing-menu a { text-align:left; background:none; border:0; padding:.45rem .6rem; border-radius:4px; color:#172739 !important; font:inherit; cursor:pointer; text-decoration:none; }
+.drawing-menu button:hover, .drawing-menu a:hover { background:#e5eef2; }

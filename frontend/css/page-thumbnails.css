@@ -1,0 +1,36 @@
+/* AJ#: Left-side navigation shared by all PDF drawing workspaces. */
+.pdf-pages { display:flex; flex-direction:column; min-height:0; min-width:0; background:#edf3f6; border:1px solid #cfdae3; }
+.pdf-pages-head { padding:9px; border-bottom:1px solid #cfdae3; color:#21364b; display:grid; gap:6px; }
+.pdf-pages-head label { font-size:.875rem; }
+.pdf-pages-head select { width:100%; min-height:30px; min-width:0; }
+.pdf-pages-list { flex:1; min-height:0; overflow:auto; padding:7px; display:grid; gap:8px; align-content:start; }
+.pdf-page { width:100%; min-width:0; padding:4px; border:1px solid #bccbd6; border-radius:5px; background:white; color:#21364b; cursor:pointer; text-align:center; }
+.pdf-page:hover { border-color:#51738e; }
+.pdf-page[aria-current="page"] { border:2px solid #116b61; background:#dff0eb; }
+.pdf-page img { display:block; width:100%; height:72px; object-fit:contain; background:white; }
+.pdf-page span { display:block; padding:4px 0 1px; font-size:.875rem; }
+.pdf-pages-jump { display:flex; align-items:center; gap:3px; }
+.pdf-pages-jump input { min-width:0; width:100%; min-height:28px; padding-inline:4px; }
+.pdf-pages-jump button { min-height:28px; padding:2px 5px; }
+.markup-page #workspace { grid-template-columns:125px minmax(185px, .6fr) minmax(0, 2fr) minmax(265px, 1fr); }
+.overlay-workspace:has(.pdf-pages) { grid-template-columns:125px minmax(215px, 255px) minmax(0, 1fr); }
+.overlay-workspace > .pdf-pages { max-height:680px; border-radius:9px; }
+@media (max-width:1100px) {
+  .markup-page #workspace { grid-template-columns:100px minmax(0,1fr); grid-template-areas:"pages request" "pages drawings" "pages details"; }
+  .markup-page .pdf-pages { grid-area:pages; max-height:70vh; position:sticky; top:0; }
+  .markup-page #listPane { grid-area:request; }
+  .markup-page #viewers { grid-area:drawings; }
+  .markup-page #detail { grid-area:details; }
+}
+@media (max-width:800px) {
+  .overlay-workspace:has(.pdf-pages) { grid-template-columns:100px minmax(0,1fr); grid-template-areas:"pages drawing" "pages controls"; }
+  .overlay-workspace > .pdf-pages { grid-area:pages; }
+  .overlay-workspace > .overlay-drawing { grid-area:drawing; }
+  .overlay-workspace > .overlay-controls { grid-area:controls; }
+}
+@media (max-width:480px) {
+  .markup-page #workspace, .overlay-workspace:has(.pdf-pages) { grid-template-columns:80px minmax(0,1fr); }
+  .pdf-pages-head { padding:5px; }
+  .pdf-pages-list { padding:4px; }
+  .pdf-page img { height:53px; }
+}

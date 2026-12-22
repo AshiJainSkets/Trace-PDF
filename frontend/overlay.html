@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overlay Pages · Trace PDF</title>
+  <link rel="stylesheet" href="/css/shell.css">
+  <link rel="stylesheet" href="/css/overlay.css">
+  <link rel="stylesheet" href="/css/page-thumbnails.css">
+  <script src="/js/api.js" defer></script>
+  <script src="/js/page-thumbnails.js" defer></script>
+  <script src="/js/overlay-viewer.js" defer></script>
+  <script src="/js/overlay.js" defer></script>
+  <link rel="stylesheet" href="/css/drawing-ribbon.css">
+  <script src="/js/drawing-ribbon.js" defer></script>
+</head>
+<body class="trace-page">
+  <nav class="tool-nav" aria-label="Trace PDF tools">
+    <a class="brand" href="/">Trace PDF</a>
+    <div class="tool-links">
+      <a href="/">All tools</a>
+      <a href="/markup.html">Markup Comparison</a>
+      <a href="/overlay.html" aria-current="page">Overlay Pages</a>
+      <a href="/review.html">Review &amp; Takeoff</a>
+    </div>
+  </nav>
+
+  <main class="overlay-main">
+    <header class="overlay-heading">
+      <h1>Overlay Pages</h1>
+      <p>Stack two drawing revisions and check where their linework differs.</p>
+    </header>
+    <form id="revision-form" class="panel revision-form">
+      <label class="file-field" for="earlier-file"><span><i class="swatch earlier" aria-hidden="true"></i>Earlier revision</span>
+        <input id="earlier-file" type="file" accept=".pdf,application/pdf" required>
+      </label>
+      <label class="file-field" for="revised-file"><span><i class="swatch revised" aria-hidden="true"></i>Revised drawing</span>
+        <input id="revised-file" type="file" accept=".pdf,application/pdf" required>
+      </label>
+      <button id="create-overlay" class="primary" type="submit">Create overlay</button>
+    </form>
+    <p id="job-message" class="job-message" role="status">Choose two PDFs to begin. Each can contain up to 200 pages.</p>
+    <p id="overlay-error" class="error-message" role="alert" hidden></p>
+
+    <section id="overlay-workspace" class="overlay-workspace" aria-label="Drawing overlay workspace" hidden>
+      <aside id="overlay-pages" class="pdf-pages" aria-label="PDF pages">
+        <div class="pdf-pages-head"><strong>Pages</strong>
+          <label for="overlay-thumb-side">Revision</label><select id="overlay-thumb-side"><option value="earlier">Earlier PDF</option><option value="revised">Revised PDF</option></select>
+          <form class="pdf-pages-jump" hidden><input type="number" name="page" min="1" aria-label="Go to page number" required><button type="submit">Go</button></form>
+        </div>
+        <div class="pdf-pages-list"></div>
+      </aside>
+      <div class="panel overlay-controls">
+        <section aria-labelledby="sheets-title">
+          <h2 id="sheets-title">Sheets</h2>
+          <label for="earlier-page">Earlier sheet</label>
+          <select id="earlier-page"></select>
+          <div class="sheet-navigation">
+            <button id="previous-sheet" class="secondary" type="button">Previous sheet</button>
+            <button id="next-sheet" class="secondary" type="button">Next sheet</button>
+          </div>
+          <label for="revised-page">Revised sheet</label>
+          <select id="revised-page"></select>
+          <p id="pair-message" class="control-note" role="status"></p>
+          <p id="unmatched-message" class="control-note" hidden></p>
+        </section>
+        <section aria-labelledby="layers-title">
+          <h2 id="layers-title">Layers</h2>
+          <div class="layer-control"><label for="show-earlier"><input id="show-earlier" type="checkbox" checked><i class="swatch earlier" aria-hidden="true"></i>Earlier</label><output id="earlier-value" for="earlier-opacity">100%</output></div>
+          <input id="earlier-opacity" aria-label="Earlier layer opacity" type="range" min="0" max="100" value="100">
+          <div class="layer-control"><label for="show-revised"><input id="show-revised" type="checkbox" checked><i class="swatch revised" aria-hidden="true"></i>Revised</label><output id="revised-value" for="revised-opacity">100%</output></div>
+          <input id="revised-opacity" aria-label="Revised layer opacity" type="range" min="0" max="100" value="100">
+          <p class="control-note"><i class="swatch common" aria-hidden="true"></i>Overlapping lines appear dark. Toggle a layer if text looks doubled.</p>
+        </section>
+        <section aria-labelledby="alignment-title">
+          <h2 id="alignment-title">Alignment</h2>
+          <p id="alignment-message" class="control-note" role="status"></p>
+          <label class="inline-control" for="use-auto"><input id="use-auto" type="checkbox" checked disabled> Use automatic alignment</label>
+          <label class="inline-control" for="drag-revised"><input id="drag-revised" type="checkbox" disabled> Drag revised layer to align</label>
+          <div class="offset-fields">
+            <label for="align-x">Horizontal (pt)<input id="align-x" type="number" step="1" min="-100000" max="100000" value="0" disabled></label>
+            <label for="align-y">Vertical (pt)<input id="align-y" type="number" step="1" min="-100000" max="100000" value="0" disabled></label>
+            <label for="align-angle">Rotation (°)<input id="align-angle" type="number" step="0.1" min="-180" max="180" value="0" disabled></label>
+            <label for="align-scale">Scale (%)<input id="align-scale" type="number" step="0.1" min="10" max="1000" value="100" disabled></label>
+          </div>
+          <button id="reset-alignment" class="secondary" type="button" disabled>Reset adjustments</button>
+        </section>
+      </div>
+      <section class="panel overlay-drawing" aria-label="Overlay viewer">
+        <div class="drawing-toolbar">
+          <div class="zoom-controls" aria-label="Zoom controls">
+            <button id="overlay-fit" class="secondary" type="button">Fit</button>
+            <button id="overlay-minus" class="secondary" type="button" aria-label="Zoom out">−</button>
+            <button id="overlay-plus" class="secondary" type="button" aria-label="Zoom in">+</button>
+          </div>
+          <span id="viewer-help">Scroll to zoom · Drag to pan</span>
+        </div>
+        <div id="drawing-stage" class="drawing-stage">
+          <canvas id="overlay-canvas" role="img" aria-label="Earlier and revised drawing overlaid by colour"></canvas>
+          <p id="drawing-message" role="status">Loading sheet images…</p>
+        </div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

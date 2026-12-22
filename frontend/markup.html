@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<!-- AJ351: The single web page. It holds the upload bar, the request list, two synchronised viewers and the detail panel; css/styles.css styles it and js/*.js makes it work. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Markup Comparison · Trace PDF</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel='stylesheet' href='css/shell.css'>
+  <link rel="stylesheet" href="css/page-thumbnails.css">
+  <link rel="stylesheet" href="/css/drawing-ribbon.css">
+  <script src="/js/drawing-ribbon.js" defer></script>
+</head>
+<body class='markup-page'>
+  <nav class="tool-nav" aria-label="Trace PDF tools">
+    <a class="brand" href="/">Trace PDF</a>
+    <div class="tool-links">
+      <a href="/">All tools</a>
+      <a href="/markup.html" aria-current="page">Markup Comparison</a>
+      <a href="/overlay.html">Overlay Pages</a>
+      <a href="/review.html">Review &amp; Takeoff</a>
+    </div>
+  </nav>
+  <!-- AJ352: Top bar: choose the two PDFs, start processing, see progress and any error message. -->
+  <header id="top">
+    <h1>Markup Comparison</h1>
+    <label>Marked PDF <input type="file" id="fMarked" accept="application/pdf,.pdf"></label>
+    <label>Updated PDF <input type="file" id="fUpdated" accept="application/pdf,.pdf"></label>
+    <button id="btnStart">Compare</button>
+    <div id="progressWrap" hidden><div id="progressBar"></div><span id="progressText"></span></div>
+    <span id="downloads" hidden>
+      <a id="dlPdf" href="#">Annotated PDF</a>
+      <select id="dlFormat" title="Report format">
+        <option value="xlsx">Excel (.xlsx) - with pictures</option>
+        <option value="pdf">PDF (.pdf) - with pictures</option>
+        <option value="csv">CSV (.csv) - text only</option>
+      </select>
+      <a id="dlReport" href="#">Download report</a>
+    </span>
+  </header>
+  <div id="errorBox" hidden></div>
+
+  <main id="workspace" hidden>
+      <aside id="markup-pages" class="pdf-pages" aria-label="PDF pages">
+        <div class="pdf-pages-head"><strong>Pages</strong>
+          <label for="markup-thumb-side">Drawing</label><select id="markup-thumb-side"><option value="marked">Marked PDF</option><option value="updated">Updated PDF</option></select>
+          <form class="pdf-pages-jump" hidden><input type="number" name="page" min="1" aria-label="Go to page number" required><button type="submit">Go</button></form>
+        </div>
+        <div class="pdf-pages-list"></div>
+      </aside>
+    <!-- AJ353: Left column: summary counts, search, status filters and the list of every review request. -->
+    <aside id="listPane">
+      <div id="summary"></div>
+      <input id="search" type="search" placeholder="Search comments, tags, explanations...">
+      <div id="chips"></div>
+      <div id="listActions"><button id="btnMerge" disabled>Merge selected</button></div>
+      <ul id="reqList"></ul>
+    </aside>
+
+    <!-- AJ354: Middle: the marked and updated drawings side by side; zoom and pan are shared. -->
+    <section id="viewers">
+      <div class="toolbar">
+        <label>Page pair <select id="pairSel"></select></label>
+        <label><input type="checkbox" id="chkBoxes" checked> Show result boxes on updated drawing</label>
+        <button id="btnFit">Fit</button>
+        <span class="hint">Mouse wheel = zoom, drag = pan (both drawings move together)</span>
+      </div>
+      <div class="toolbar change-legend" aria-label="Drawing box legend">
+        <span class="DELETED">Deleted</span><span class="MODIFIED">Modified</span>
+        <span class="ADDED">Added</span><span class="UNCLASSIFIED">Unverified / other</span>
+      </div>
+      <div class="panes">
+        <div class="pane" id="paneM"><div class="paneTitle">Marked PDF (client markup)</div><div class="stage" id="stageM"><img id="imgM" draggable="false"><div class="boxes" id="boxesM"></div></div></div>
+        <div class="pane" id="paneU"><div class="paneTitle">Updated PDF</div><div class="stage" id="stageU"><img id="imgU" draggable="false"><div class="boxes" id="boxesU"></div></div></div>
+      </div>
+    </section>
+
+    <!-- AJ355: Right column: everything about the selected request, plus the reviewer tools. -->
+    <aside id="detail"><p class="muted">Select a review request from the list.</p></aside>
+  </main>
+
+  <script src="js/api.js"></script>
+  <script src="js/viewer.js"></script>
+  <script src="js/page-thumbnails.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

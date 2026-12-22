@@ -1,0 +1,241 @@
+HOW THE PDF MARKUP COMPARISON TOOL WORKS (V1)
+=============================================
+
+In one sentence: the tool reads every client markup in the marked PDF, works out what was asked,
+finds the same place in the updated PDF, looks at that place, and gives one of four colours.
+
+Files named below are under V1\backend\app\.
+
+
+STEP 0 - UPLOAD AND START
+-------------------------
+File: core\uploads.py, api\routes.py, core\pipeline.py
+Library: FastAPI (web endpoints), PyMuPDF (opens PDFs)
+
+ - The browser sends both PDFs to POST /api/jobs.
+ - The tool checks each file: not empty, size under 150 MB, starts with "%PDF-", PyMuPDF can open it,
+   not password protected, under 60 pages. Bad files are rejected with a readable message.
+ - Good files are copied to storage\uploads\<job id>\ (the originals are never changed).
+ - A background thread runs the pipeline, and the browser asks for progress every ~1 second.
+
+
+STEP 1 - READ PAGE FACTS
+------------------------
+File: core\extraction.py (page_info)
+Library: PyMuPDF (fitz / pymupdf)
+
+For every page it records: size, rotation, the drawing number (a regex finds codes like
+JNU-GAC-T01-XX-DR-ID-203012), the title, and the words on the page.
+Rotation matters: the sample updates are saved with "rotate 90", so word positions are multiplied
+by page.rotation_matrix to get the coordinates you actually see.
+
+
+STEP 2 - MATCH PAGES
+--------------------
+File: core\page_matching.py
+Libraries: OpenCV, NumPy
+
+Page order is never trusted alone. Each marked page is scored against each updated page:
+ - same drawing number (40%)
+ - same page size (10%)
+ - how similar the clean drawings look, using small thumbnails and correlation (30%)
+ - how many words they share (20%)
+Best pairs are taken first. Anything under the threshold is NOT forced into a pair; it is reported
+as an unmatched page.
+
+
+STEP 3 - ALIGN THE TWO DRAWINGS
+-------------------------------
+File: core\alignment.py, comparison\base.py (PairContext)
+Libraries: PyMuPDF (render), OpenCV (ORB features, phase correlation, template matching), NumPy
+
+ 1. Both pages are rendered as grey pictures WITHOUT annotations (annots=False), so the marked
+    page becomes the clean original drawing.
+ 2. Three candidate transforms (old -> new) are tried: identity (no move), ORB feature matching with
+    RANSAC (handles shift/small rotation/scale), and phase correlation (pure shift).
+ 3. Each candidate is scored: how much of the old drawing's ink lands on ink in the new drawing. The
+    best wins. Score below 0.55 means "alignment failed" -> every understood request becomes YELLOW,
+    because the tool then cannot know where the marked spot is in the update.
+ 4. A second, LOCAL alignment is done for each request: the clean old picture around the marked spot
+    is searched for in the update (OpenCV template matching). This corrects small shifts and gives a
+    "local match score". A low score means "this area was redrawn", so absence of something there is
+    NOT proof it was removed.
+
+
+STEP 4 - DETECT THE COMMENTS AND MARKS
+--------------------------------------
+File: core\extraction.py (extract_marks)
+Library: PyMuPDF  (page.annots())
+
+PyMuPDF lists every annotation object on the marked page. For each one the tool stores: type, colour,
+rectangle, vertices (points), text, author, and PDF object id. Types seen in the samples:
+ - FreeText: written comments (with a callout arrow - its first point is where the arrow points) and
+   coloured tag labels such as MT-201 / SF-209
+ - Ink: hand-drawn pen strokes (X marks, ticks, sketches)
+ - Line, Square, Polygon, PolyLine: arrows, boxes, clouds, dimension marks
+ - Stamp: pasted images/boxes
+Links, form fields and popup windows are skipped (they are not client markup).
+
+Important detail: PyMuPDF's text extraction also returns the text typed inside annotations. To read
+the ORIGINAL drawing's words (for example the tag that is under the client's label) the tool first
+removes all annotations from its in-memory copy (nothing is saved to the file). Otherwise the client's
+own "MT-201" label would look like it was already in the drawing.
+
+Fallback for flattened markups: if a page has no annotation objects at all, OpenCV finds strongly
+coloured blobs (HSV colour filter + connected components) and treats each as a mark. Their meaning
+cannot be read without OCR, so they normally end up BLUE - they are never silently dropped.
+Underlying drawing lines (used later for "X over a line") are read from the PDF vector commands with
+page.get_drawings().
+
+
+STEP 5 - UNDERSTAND WHAT EACH MARK IS
+-------------------------------------
+File: core\interpretation.py
+Libraries: NumPy, OpenCV (approxPolyDP), Python re (regular expressions)
+
+Pen strokes (Ink) - shape classification by geometry:
+ - X: strokes cross each other (segment-intersection test), size under ~220 pt. A recognised character
+   such as "4" is not an X even though its strokes cross.
+ - tick: one stroke simplified to three points with a sharp bend.
+ - line: one straight stroke.   - scribble: anything else.
+The PDF "content" of an ink stroke is only a weak hint; geometry decides.
+
+Written comments - keyword families decide the action: remove, add, move/align, resize/make, fix/adjust.
+Printed dimensions such as "500mm" or "900MM" are pulled out with a regex.
+A comment is "readable" if it has at least two letters/digits making up most of its characters.
+Tags are recognised by the pattern: 1-4 letters, dash, 1-4 digits (MT-201, SF-209, ID-208).
+
+
+STEP 6 - GROUP MARKS INTO REVIEW REQUESTS
+-----------------------------------------
+File: core\grouping.py
+
+Order of grouping:
+ 1. X marks / strike-throughs. The tool looks at the ORIGINAL words under the X:
+      a tag under the X + a nearby coloured tag label  -> "replace old tag with new tag" (one request)
+      a tag under the X, no label                      -> "remove tag"
+      other text under the X                           -> "remove label"
+      nothing readable under the X                     -> "remove the line/object under the X"
+ 2. Tag labels not paired with an X. Compare the label text with the original words under it:
+      nothing under it           -> tag_add     (add this tag at a blank spot)
+      same tag already under it  -> tag_confirm (this tag should be here)
+      different tag under it     -> tag_replace
+ 3. Written comments become "seeds". Nearby shapes (arrows, clouds, boxes, strokes) are joined into
+    connected clusters and attached to the nearest comment (its arrow tip or its box, within 400 pt).
+    The area to check is the shapes plus the arrow tip.
+ 4. Handwriting on a small stamp (for example a written "4") becomes its own "handwritten value" request.
+ 5. Marks with no comment nearby become "ungrouped" requests. A lone tick = approval; unreadable
+    ones = unreadable. Safety net: any mark still left gets its own request.
+Result: every mark belongs to exactly one request, so nothing is silently omitted. Reviewers can
+split or merge groups later in the web page.
+
+
+STEP 7 - CHECK EACH REQUEST IN THE UPDATE (THE RULES)
+-----------------------------------------------------
+Files: comparison\base.py, tag_rules.py, removal_rules.py, instruction_rules.py
+The request kind picks one rule. Every rule first asks: did alignment succeed? If not -> YELLOW.
+The marked rectangle is mapped to the update (global transform + local shift).
+
+A) TAG RULE (replace / add / confirm / remove)
+   Looks at the words in the UPDATE near the mapped spot:
+     "exact window" = word centre within about half a tag-width / 0.8 tag-height of the spot
+     "near window"  = a few tag-widths around it
+   - replace: requested tag in exact window and old tag gone -> GREEN.
+              old tag still there, requested absent -> RED.
+              tag only found nearby or elsewhere -> YELLOW (never GREEN).
+   - add:     requested tag in exact window -> GREEN. Spot still empty AND the surroundings still match
+              the original strongly -> RED. Area redrawn -> YELLOW.
+   - confirm: tag present at the spot -> GREEN, otherwise YELLOW.
+   - remove:  old text still there -> RED. Gone and surroundings match -> GREEN. Otherwise YELLOW.
+   Repeated tags (many MT-201 on one sheet) are handled by always requiring the tag at the MAPPED
+   location; the same text elsewhere on the sheet is ignored.
+
+B) OBJECT REMOVAL RULE (X over a line)
+   1. From the original drawing's line segments, find the lines passing through the middle of the X.
+      Segments with the same direction and offset are merged into one object.
+   2. Not exactly one straight line (hatching, double wall line, curves) -> YELLOW "ambiguous".
+   3. One line: sample points along it. In the original, ink should cover >= 80% of them (the line
+      really existed). In the update, at the mapped spot:
+         ink coverage >= 70% -> RED (line still there)
+         ink coverage <= 10% and surroundings match -> GREEN (line removed)
+         in between, or surroundings do not match -> YELLOW
+
+C) INSTRUCTION RULE (written comments)
+   Measures the change in the marked area between old and new: ink removed/added, and the average
+   brightness difference (this catches fill/poche changes where the ink mask looks identical).
+   - Comment asks for a printed dimension (e.g. 500mm), that number is NEWLY printed within 120 pt of
+     the area, the area changed, and the local match is good -> GREEN.
+   - A clear change is requested (remove/add/move/...), the original neighbourhood matches almost
+     perfectly (score >= 0.85), and nothing changed there -> RED.
+   - Everything else -> YELLOW with the measured numbers and the reason (design judgement, area
+     redrawn, area blank or a pasted image, etc.).
+
+D) OTHER RULES
+   - Tick mark: always YELLOW (its meaning depends on the reviewer's convention).
+   - Handwritten value on a stamp: always YELLOW (read from annotation data only, covered item unknown).
+   - Unreadable: tries OCR on a 3x crop (if Tesseract is installed). OCR below 85% confidence can
+     never produce GREEN/RED (capped at YELLOW). If nothing can be read -> BLUE, with the
+     interpretation and verdict left blank.
+
+
+THE FOUR RESULTS
+----------------
+GREEN  Verified resolved   - understood AND strong evidence at the correct mapped location.
+RED    Verified unresolved - understood AND positive evidence it was ignored.
+YELLOW Needs human review  - understood, but the PDFs cannot prove the answer (ambiguous target,
+                             redrawn area, failed alignment, design judgement, uncertain OCR).
+BLUE   Unreadable          - cannot be understood even after annotation data, nearby marks and OCR.
+The tool is deliberately conservative: "cannot prove it" is never RED, and "looks different" or
+"the text exists somewhere on the sheet" is never GREEN.
+
+
+STEP 8 - CROPS, DATABASE
+------------------------
+File: core\pipeline.py, db.py
+For each request two PNG pictures are saved: the marked PDF around the markup (annotations visible)
+and the corresponding area of the clean updated PDF. Everything (marks, requests, numbers, findings,
+rule name) is stored in SQLite (storage\db\app.db) so results survive a restart and can be audited.
+
+
+STEP 9 - REVIEW IN THE BROWSER
+------------------------------
+Files: frontend\index.html, js\app.js, js\viewer.js
+The page lists all requests (search, colour filters), shows both drawings side by side with shared
+zoom/pan, and draws transparent coloured boxes on the updated drawing (toggle to hide). Clicking a
+request jumps both viewers there and shows the crops, interpretation, observations, evidence/reason,
+explanation and method. The reviewer can edit tags/text and rerun the request, type a transcription
+for a BLUE request and rerun it, split or merge groups, or override the status (reviewer name and
+reason are required; the machine verdict is kept).
+
+
+STEP 10 - DOWNLOADS
+-------------------
+Files: outputs\annotated_pdf.py, outputs\reports.py
+Libraries: PyMuPDF (draw boxes/notes), openpyxl + Pillow (Excel with images)
+ - Annotated PDF: a COPY of the updated PDF with a transparent coloured box and review-ID label at
+   each mapped location, a pop-up note with the explanation, and a four-colour legend placed in the
+   emptiest page corner. If the location could not be mapped, no box is invented; the request is
+   listed in the legend as "location not mapped".
+ - Excel: one row per request with all fields and both crop images embedded, plus a Summary sheet
+   (counts of the four statuses, unmatched pages, ungrouped marks).
+ - Review report in the format you pick (Excel, PDF or CSV): Sr. No., snapshot of the comment, snapshot of the update, marked page
+   number, then details. Excel and PDF hold the pictures; CSV is text only because CSV cannot contain pictures.
+
+
+MAIN PYTHON LIBRARIES AT A GLANCE
+---------------------------------
+PyMuPDF  - read PDFs, annotations, words, vector lines; render pages; write the annotated copy
+OpenCV   - align drawings, find the same area, compare ink, find coloured blobs
+NumPy    - image and geometry arrays
+FastAPI  - the web API; Uvicorn runs it
+SQLite   - built-in database
+openpyxl / Pillow - Excel report and images
+re       - tags, drawing numbers, dimensions
+
+
+KNOWN LIMITS
+------------
+No OCR installed by default (BLUE depends on reviewer transcription). Only tags, X over a single line
+and printed dimensions can reach GREEN/RED in detail; other design comments are mostly YELLOW.
+Comments are attached to the nearest comment within 400 pt, which can be wrong (use split/merge).
+Flattened/scanned markups, multi-page jobs and rotated marked pages are written but not tested.

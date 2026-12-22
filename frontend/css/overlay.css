@@ -1,0 +1,49 @@
+/* AJ#: Overlay inputs, review controls and a responsive canvas workspace. */
+.overlay-main { max-width: 1640px; margin: auto; padding: 1.25rem clamp(1rem, 4vw, 2.5rem) 1.75rem; }
+.overlay-heading h1 { font-size: clamp(1.9rem, 4vw, 2.7rem); }
+.overlay-heading p { color: var(--trace-muted); margin-bottom: 1rem; }
+.panel { background: #fff; border: 1px solid var(--trace-border); border-radius: 9px; }
+.revision-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: .85rem; padding: .7rem .85rem; }
+.revision-form button { align-self: end; }
+.file-field { display: grid; min-width: 0; gap: .25rem; font-size: .9rem; font-weight: 650; }
+.file-field input { width: 100%; padding: .18rem; min-height: 2.55rem; background: #f7f9fa; border: 1px solid var(--trace-border); border-radius: 6px; font-weight: 400; }
+.file-field input::file-selector-button { min-height: 2rem; margin-right: .45rem; padding: 0 .55rem; border-radius: 4px; border: 1px solid var(--trace-border); color: var(--trace-ink); background: #fff; font-weight: 600; cursor: pointer; }
+.swatch { display: inline-block; vertical-align: -.03rem; margin: 0 .33rem 0 0; width: .78rem; height: .78rem; border-radius: 3px; }
+.swatch.earlier { background: #bd3653; }
+.swatch.revised { background: #207db4; }
+.swatch.common { background: #22233a; }
+.job-message { margin: .6rem 0 .85rem; font-size: .9rem; color: var(--trace-muted); overflow-wrap: anywhere; }
+.error-message { margin: .5rem 0; padding: .6rem .8rem; color: #8a1734; border: 1px solid #e4a4b3; background: #fff3f5; border-radius: 5px; }
+.overlay-workspace { display: grid; grid-template-columns: minmax(235px, 280px) minmax(0, 1fr); align-items: stretch; gap: .85rem; }
+.overlay-controls { font-size: .9rem; }
+.overlay-controls section { padding: .8rem .85rem; }
+.overlay-controls section + section { border-top: 1px solid var(--trace-border); }
+.overlay-controls h2 { margin-bottom: .45rem; font-size: 1rem; }
+.overlay-controls select, .offset-fields input { display: block; width: 100%; min-height: 2.05rem; padding: .22rem .4rem; margin: .18rem 0 .4rem; border: 1px solid var(--trace-border); border-radius: 5px; color: var(--trace-ink); background: #fff; }
+.control-note { margin: .32rem 0 0; color: var(--trace-muted); font-size: .84rem; overflow-wrap: anywhere; }
+.control-note[data-warning="true"] { color: #895119; }
+.sheet-navigation { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: .5rem; }
+.sheet-navigation button { min-height: 1.9rem; padding: .3rem .45rem; }
+.layer-control { display: flex; justify-content: space-between; gap: .25rem; }
+.layer-control output { color: var(--trace-muted); font-variant-numeric: tabular-nums; }
+.overlay-controls input[type="range"] { width: 100%; }
+.overlay-controls input[type="checkbox"], .overlay-controls input[type="range"] { accent-color: var(--trace-primary); margin-left: 0; }
+.inline-control { display: block; margin-top: .32rem; }
+.offset-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .45rem; margin-top: .45rem; }
+#reset-alignment { width: 100%; min-height: 2rem; }
+.overlay-drawing { overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.drawing-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; padding: .5rem .65rem; font-size: .87rem; color: var(--trace-muted); }
+.zoom-controls { display: flex; gap: .25rem; }
+.zoom-controls button { min-height: 2rem; min-width: 2.2rem; }
+.drawing-stage { position: relative; flex: 1; min-height: 380px; background: #243c50; }
+.drawing-stage canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.drawing-stage canvas[data-align="true"] { cursor: move; }
+.drawing-stage canvas:active { cursor: grabbing; }
+#drawing-message { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); padding: .55rem .8rem; background: #14283bf0; color: white; border-radius: 5px; min-width: max-content; pointer-events: none; }
+@media (max-width: 800px) {
+  .overlay-workspace { grid-template-columns: 1fr; }
+  .overlay-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .overlay-drawing { grid-row: 1; }
+  .drawing-stage { min-height: 55vh; }
+}
+@media (max-width: 580px) { .revision-form { grid-template-columns: 1fr; } }

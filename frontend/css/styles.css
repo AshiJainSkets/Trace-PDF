@@ -1,0 +1,82 @@
+/* AJ345: Styles for the whole page. The four status colours are CSS variables so the list, boxes and badges always agree. */
+:root { --green:#14a844; --red:#e02424; --yellow:#f2b705; --blue:#1d5df0; --line:#d0d4da; --bg:#f4f6f8; }
+* { box-sizing: border-box; }
+body { margin:0; font:13px/1.4 Segoe UI, Arial, sans-serif; background:var(--bg); color:#1c2330; height:100vh; display:flex; flex-direction:column; }
+
+/* AJ346: Top bar and progress indicator. */
+#top { display:flex; gap:12px; align-items:center; padding:8px 12px; background:#1f2937; color:#fff; flex-wrap:wrap; }
+#top h1 { font-size:16px; margin:0 12px 0 0; }
+#top input[type=file] { color:#fff; max-width:230px; }
+#top button { padding:5px 14px; cursor:pointer; }
+#top a { color:#9fd0ff; margin-left:10px; }
+#progressWrap { position:relative; width:260px; height:20px; background:#3b4658; border-radius:4px; overflow:hidden; }
+#progressBar { height:100%; width:0; background:#3aa76d; transition:width .3s; }
+#progressText { position:absolute; inset:0; text-align:center; font-size:12px; line-height:20px; }
+#errorBox { background:#fde8e8; color:#9b1c1c; padding:8px 12px; border-bottom:1px solid #f5b5b5; }
+
+/* AJ347: Three-column workspace: list | viewers | detail. */
+#workspace { flex:1; display:grid; grid-template-columns:320px 1fr 400px; min-height:0; }
+#listPane, #detail { background:#fff; overflow:auto; padding:8px; }
+#listPane { border-right:1px solid var(--line); }
+#detail { border-left:1px solid var(--line); }
+#search { width:100%; padding:5px; margin:6px 0; }
+#chips { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px; }
+.chip { padding:2px 8px; border-radius:10px; border:2px solid; cursor:pointer; font-size:12px; background:#fff; }
+.chip.off { opacity:.35; }
+#reqList { list-style:none; margin:0; padding:0; }
+#reqList li { display:flex; gap:6px; padding:6px; border:1px solid var(--line); border-left-width:6px; margin-bottom:4px; cursor:pointer; border-radius:3px; }
+#reqList li.sel { background:#eef4ff; outline:2px solid #5b8def; }
+#reqList .t { flex:1; overflow:hidden; }
+#reqList .t b { margin-right:6px; }
+#reqList .t small { display:block; color:#555; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.GREEN { --c:var(--green); } .RED { --c:var(--red); } .YELLOW { --c:var(--yellow); } .BLUE { --c:var(--blue); }
+#reqList li, .chip, .badge { border-color:var(--c); }
+.badge { display:inline-block; padding:2px 8px; border-radius:4px; color:#fff; background:var(--c); font-weight:600; }
+.YELLOW .badge, .badge.YELLOW { color:#222; }
+.muted { color:#777; }
+
+/* AJ348: Viewers: both panes use the same transform (set from JavaScript) so zoom/pan stay synchronised. */
+#viewers { display:flex; flex-direction:column; min-width:0; }
+.toolbar { display:flex; gap:14px; align-items:center; padding:6px 10px; background:#fff; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.hint { color:#777; }
+.panes { flex:1; display:grid; grid-template-columns:1fr 1fr; gap:4px; min-height:0; padding:4px; }
+.pane { position:relative; overflow:hidden; background:#e5e7eb; border:1px solid var(--line); cursor:grab; }
+.paneTitle { position:absolute; z-index:5; top:0; left:0; background:rgba(31,41,55,.85); color:#fff; padding:2px 8px; font-size:12px; }
+.stage { position:absolute; left:0; top:0; transform-origin:0 0; }
+.stage img { display:block; background:#fff; user-select:none; max-width:none; }
+.boxes { position:absolute; inset:0; pointer-events:none; }
+.box { position:absolute; border:calc(2px * var(--inv, 1)) solid var(--c); background:color-mix(in srgb, var(--c) 28%, transparent); }
+.DELETED { --c:var(--red); } .MODIFIED { --c:var(--yellow); } .ADDED { --c:var(--green); }
+.UNCLASSIFIED { --c:#526373; }
+.change-legend { gap:8px 14px; font-size:12px; }
+.change-legend span::before { content:""; display:inline-block; vertical-align:middle; width:10px; height:10px; background:var(--c); margin-right:5px; }
+.result-evidence { margin:8px 0; padding:7px; border:1px solid var(--line); }
+.result-evidence dt { font-weight:600; }
+.result-evidence dd { margin:0 0 5px; overflow-wrap:anywhere; }
+.box.approx { border-style:dashed; background:none; }
+.box.sel { outline:3px solid #000; }
+.box span { position:absolute; top:calc(-15px * var(--inv, 1)); left:0; font-size:calc(11px * var(--inv, 1)); background:#fff; color:var(--c); padding:0 3px; border:1px solid var(--c); white-space:nowrap; }
+.box.MODIFIED span { color:#684900; }
+.box.mk { background:none; border-style:dotted; }
+
+/* AJ349: Detail panel sections. */
+#detail h3 { margin:6px 0; } #detail h4 { margin:10px 0 2px; font-size:12px; text-transform:uppercase; color:#555; }
+#detail textarea, #detail input[type=text], #detail select { width:100%; padding:4px; font:inherit; }
+#detail textarea { min-height:54px; }
+.crops { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.crops figure { margin:0; } .crops img { width:100%; border:1px solid var(--line); background:#fff; } .crops figcaption { font-size:11px; color:#555; }
+.card { border:1px solid var(--line); border-radius:4px; padding:6px; margin:4px 0; background:#fafbfc; white-space:pre-wrap; }
+.row { display:flex; gap:6px; margin:4px 0; } .row > * { flex:1; }
+button { cursor:pointer; padding:4px 10px; }
+.blueBox { border:2px solid var(--blue); padding:6px; border-radius:4px; background:#eef3ff; margin:6px 0; }
+details pre { white-space:pre-wrap; font-size:11px; max-height:160px; overflow:auto; }
+
+/* AJ350: Narrow windows: stack list, viewers and detail vertically so nothing is squeezed. */
+@media (max-width: 1100px) {
+  body { height:auto; min-height:100vh; }
+  #workspace { grid-template-columns:1fr; grid-auto-rows:auto; }
+  #listPane { max-height:260px; }
+  #viewers { height:70vh; }
+  .panes { grid-template-columns:1fr; grid-template-rows:1fr 1fr; }
+  #detail { border-left:0; }
+}

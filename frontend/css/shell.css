@@ -1,0 +1,57 @@
+/* AJ#: Navigation and tool chooser shared by the local Trace PDF workspaces. */
+:root {
+  --trace-ink: #172739;
+  --trace-muted: #4e6073;
+  --trace-border: #cfdae3;
+  --trace-navy: #14283b;
+  --trace-primary: #116b61;
+  --trace-paper: #f1f5f7;
+}
+[hidden] { display: none !important; }
+.trace-page { margin: 0; min-height: 100vh; color: var(--trace-ink); background: var(--trace-paper); font: 1rem/1.5 "Segoe UI", system-ui, sans-serif; }
+.trace-page *, .trace-page *::before, .trace-page *::after { box-sizing: border-box; }
+.trace-page h1, .trace-page h2, .trace-page p { margin-top: 0; }
+.trace-page h1 { margin-bottom: .2rem; line-height: 1.2; letter-spacing: -.035em; }
+.trace-page h2 { line-height: 1.2; letter-spacing: -.02em; }
+.tool-nav { display: flex; align-items: center; gap: 1.5rem; padding: .65rem clamp(1rem, 4vw, 3rem); background: var(--trace-navy); color: #fff; font: .9rem/1.35 "Segoe UI", system-ui, sans-serif; }
+.tool-nav .brand { font-size: 1.15rem; font-weight: 750; white-space: nowrap; }
+.tool-nav a { color: inherit; text-decoration: none; }
+.tool-links { display: flex; gap: .25rem; flex-wrap: wrap; }
+.tool-links a { padding: .45rem .65rem; border-radius: 5px; color: #d9e6ef; }
+.tool-links a:hover, .tool-links a[aria-current="page"] { background: #29455c; color: #fff; }
+.trace-page :focus-visible, .tool-nav a:focus-visible { outline: 3px solid #e09723; outline-offset: 3px; }
+.trace-page button, .trace-page input, .trace-page select { font: inherit; }
+.primary, .secondary { display: inline-flex; justify-content: center; align-items: center; min-height: 2.55rem; padding: .45rem .8rem; border-radius: 6px; font-weight: 650; line-height: 1.2; cursor: pointer; }
+.primary { background: var(--trace-primary); color: #fff; border: 1px solid var(--trace-primary); }
+.primary:hover { background: #0b554d; }
+.secondary { background: #fff; color: var(--trace-ink); border: 1px solid var(--trace-border); }
+.secondary:hover { background: #e5eef2; }
+.trace-page button:disabled { cursor: default; opacity: .55; }
+.tool-home { max-width: 1120px; margin: 0 auto; padding: clamp(2rem, 8vw, 5.5rem) clamp(1rem, 5vw, 3rem); }
+.tool-home h1 { font-size: clamp(2.1rem, 5vw, 3.5rem); }
+.tool-home > p { margin-bottom: 1.75rem; color: var(--trace-muted); }
+.tool-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.tool-card { display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; border: 1px solid var(--trace-border); color: inherit; background: white; text-decoration: none; box-shadow: 0 4px 14px #152b3c0e; }
+.tool-card:hover { border-color: #648d9b; box-shadow: 0 6px 20px #152b3c1d; }
+.tool-card-text { display: flex; flex-direction: column; align-items: flex-start; flex: 1; padding: 1.25rem; }
+.tool-card-text h2 { margin-bottom: .35rem; }
+.tool-card-text p { color: var(--trace-muted); margin-bottom: 1rem; }
+.action-label { margin-top: auto; }
+.tool-preview { position: relative; height: clamp(8rem, 22vw, 12rem); overflow: hidden; background: #e6eff3; background-image: linear-gradient(#9fb8c435 1px, transparent 1px), linear-gradient(90deg,#9fb8c435 1px, transparent 1px); background-size: 18px 18px; }
+.plan { position: absolute; display: block; border: 3px solid currentColor; width: 46%; height: 57%; left: 27%; top: 21%; }
+.plan::before, .plan::after { content: ""; position: absolute; border: solid currentColor; }
+.plan::before { width: 40%; height: 60%; top: 0; left: 0; border-width: 0 3px 3px 0; }
+.plan::after { width: 29%; height: 44%; bottom: 0; right: 0; border-width: 3px 0 0 3px; }
+.earlier-plan { color: #af2c48; }
+.revised-plan { color: #176da8; transform: translate(11px, 7px); }
+.revised-plan::before { width: 55%; }
+.review-plan { color: #37546a; }
+.takeoff-card-preview .takeoff-plan { color:#237569; }
+.takeoff-card-dimension { position:absolute; top:14%; left:27%; width:46%; height:7px; border:solid #237569; border-width:1px 1px 0; }
+.review-marker { position: absolute; display: block; width: 13%; height: 23%; border: 2px solid; }
+.first-marker { left: 30%; top: 36%; color: #16734e; background: #55b48255; }
+.second-marker { right: 30%; bottom: 27%; color: #ae6643; background: #e9a38360; }
+@media (max-width: 640px) {
+  .tool-grid { grid-template-columns: 1fr; }
+  .tool-nav { align-items: flex-start; flex-direction: column; gap: .35rem; }
+}

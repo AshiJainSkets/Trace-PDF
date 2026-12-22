@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trace PDF · Tools</title>
+  <link rel="stylesheet" href="/css/shell.css">
+  <script src="/js/home.js" defer></script>
+</head>
+<body class="trace-page">
+  <nav class="tool-nav" aria-label="Trace PDF tools">
+    <a class="brand" href="/">Trace PDF</a>
+    <div class="tool-links">
+      <a href="/" aria-current="page">All tools</a>
+      <a href="/markup.html">Markup Comparison</a>
+      <a href="/overlay.html">Overlay Pages</a>
+      <a href="/review.html">Review &amp; Takeoff</a>
+    </div>
+  </nav>
+
+  <main class="tool-home">
+    <h1>Drawing review tools</h1>
+    <p>Choose a tool based on what you need to check.</p>
+    <div class="tool-grid">
+      <a class="tool-card" href="/review.html">
+        <div class="tool-preview takeoff-card-preview" aria-hidden="true"><span class="plan takeoff-plan"></span><span class="takeoff-card-dimension"></span></div>
+        <div class="tool-card-text"><h2>Review &amp; Takeoff</h2>
+          <p>Mark up drawings, calibrate scales, and measure lengths, areas, volumes and counts with a Markups list you can export to Excel.</p>
+          <span class="primary action-label">Open Review &amp; Takeoff</span>
+        </div>
+      </a>
+      <a class="tool-card" href="/overlay.html">
+        <div class="tool-preview overlay-preview" aria-hidden="true">
+          <span class="plan earlier-plan"></span><span class="plan revised-plan"></span>
+        </div>
+        <div class="tool-card-text">
+          <h2>Overlay Pages</h2>
+          <p>Stack two drawing revisions to see where their linework changes.</p>
+          <span class="primary action-label">Open Overlay Pages</span>
+        </div>
+      </a>
+      <a class="tool-card" href="/markup.html">
+        <div class="tool-preview review-preview" aria-hidden="true">
+          <span class="plan review-plan"></span><span class="review-marker first-marker"></span><span class="review-marker second-marker"></span>
+        </div>
+        <div class="tool-card-text">
+          <h2>Markup Comparison</h2>
+          <p>Check client comments against an updated PDF and export the review results.</p>
+          <span class="secondary action-label">Open Markup Comparison</span>
+        </div>
+      </a>
+    </div>
+  </main>
+</body>
+</html>
