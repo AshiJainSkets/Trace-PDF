@@ -1264,7 +1264,7 @@ class WatermarkDialog(QDialog):
             if page == self.page:
                 self.preview.page_image = image_from_png(png)
                 self.preview.update()
-        run_async(engine.thumbnail, job["path"], job["pages"][page], True, px, done=done, failed=lambda _m: None)
+        run_async(engine.thumbnail, job["path"], job["pages"][page], True, px, self.tool.natives()[1].get(page), done=done, failed=lambda _m: None)
         self.changed(stamp=False)
 
     def changed(self, stamp=True):
@@ -1303,7 +1303,8 @@ class WatermarkDialog(QDialog):
             if serial == self.serial and page == self.page:
                 self.preview.exact = image_from_png(png)
                 self.preview.update()
-        run_async(aec.watermark_preview, self.tool.job["path"], page, spec, self.preview.wanted_px(), done=done, failed=lambda _m: None)
+        run_async(aec.watermark_preview, self.tool.job["path"], page, spec, self.preview.wanted_px(), self.tool.natives()[1].get(page),
+                  done=done, failed=lambda _m: None)
 
     def applies(self):
         """Whether the page in the preview is one of the chosen pages (a half-typed page range counts as yes)."""

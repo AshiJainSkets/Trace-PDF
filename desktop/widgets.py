@@ -1035,6 +1035,18 @@ class PageStrip(QListWidget):
                       failed=lambda _message: load(index + 1))
         load(0)
 
+    def reload_page(self, page):
+        """Fetch one page's thumbnail again (a markup the PDF draws was moved or deleted, 22 Dec 2026)."""
+        row = next((r for r in range(self.count()) if self.item(r).data(Qt.UserRole) == page), None)
+        if row is None or not self.thumbnail_fn:
+            return
+        generation = self.generation
+
+        def done(data):
+            if generation == self.generation and self.item(row):
+                self.item(row).setIcon(QIcon(QPixmap.fromImage(image_from_png(data))))
+        run_async(self.thumbnail_fn, page, self._wanted_px(), done=done, failed=lambda _m: None)
+
     def relabel(self):
         """Ask label_fn again (a count in the label changed) without loading the pictures again."""
         if self.label_fn:

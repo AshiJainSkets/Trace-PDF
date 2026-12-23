@@ -86,6 +86,50 @@ class Measurement(BaseModel):
     holes: list[list[Point]] | None = Field(default=None, max_length=100)   # kind "area"/"volume": islands cut out (Dynamic Fill, 15 Dec 2026)
     # Dynamic Fill area named from the drawing (18 Dec 2026): the box of the room's printed name; its value is drawn under it
     name_box: list[FiniteFloat] | None = Field(default=None, min_length=4, max_length=4)
+    # a text box or callout from another PDF program (22 Dec 2026): its frame (x0, y0, x1, y1) measured from the first point
+    box: list[FiniteFloat] | None = Field(default=None, min_length=4, max_length=4)
+    # an annotation that came with the PDF, see native_offset: its ref, its points and look then, meta (its texts), and for a
+    # sticky note, pen strokes or an odd-shaped cloud "hit", the outline it is picked by (it can be moved, not reshaped)
+    native: dict | None = None
+
+
+def native_look(item):
+    """What of a markup would change how it is drawn, apart from its place. A sticky note's words are not on the sheet."""
+    words = item["name"] if item["kind"] in ("label", "leader") and item.get("box") else ""
+    return [item["kind"], {k: v for k, v in (item.get("style") or {}).items() if v is not None}, words, item.get("box")]
+
+
+def native_offset(item, info):
+    """(dx, dy) that a markup which came with the PDF was moved by, while the PDF's own annotation still shows it: the page
+    picture draws it and Save keeps it. None when the app draws the markup: its own, or one whose shape, look or text the user
+    changed (22 Dec 2026). Worked out from the markup itself, so Undo and every way of editing need to know nothing of it."""
+    native = item.get("native")
+    if not native or native.get("ref") not in (info.get("natives") or ()) or native.get("look") != native_look(item) \
+            or len(native.get("points") or ()) != len(item["points"]):
+        return None
+    moves = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(native["points"], item["points"])]
+    dx, dy = moves[0]
+    if any(abs(x - dx) + abs(y - dy) > .05 for x, y in moves):
+        return None
+    return (0.0, 0.0) if abs(dx) + abs(dy) < .01 else (round(dx, 3), round(dy, 3))
+
+
+def native_marks(job):
+    """({markup id: its offset} for every markup the PDF still draws, {page: marks} = what isolated.place_marks has to do
+    on each page: annotations moved, and those deleted or drawn by the app now)."""
+    pages = [set(info.get("natives") or ()) for info in job["pages"]]
+    shown, there = {}, [{} for _ in pages]
+    for item in job.get("items") or []:
+        if item.get("native") and 0 <= item["page"] < len(pages):
+            move = native_offset(item, {"natives": pages[item["page"]]})
+            if move is not None and item["native"]["ref"] not in there[item["page"]]:   # a copy of it is drawn by the app
+                shown[item["id"]] = there[item["page"]][item["native"]["ref"]] = move
+    marks = {}
+    for page, refs in enumerate(pages):
+        todo = {ref: (list(move) if (move := there[page].get(ref)) else None) for ref in refs if there[page].get(ref) != (0.0, 0.0)}
+        if todo:
+            marks[page] = todo
+    return shown, marks
 
 
 class TakeoffSave(BaseModel):
@@ -108,12 +152,7 @@ def open_drawing(data):
 def _page_dimensions(data):
     import pymupdf
     with pymupdf.open(stream=data, filetype="pdf") as doc:
-        pages = [{"page": i, "width": page.rect.width, "height": page.rect.height, "label": isolated.page_label(page)}
-                 for i, page in enumerate(doc)]
-        for info, page in zip(pages, doc):   # markups outside the sheet (21 Dec 2026): the area the viewer shows and draws in
-            if area := isolated.workspace(page):
-                info["workspace"] = area
-        return pages
+        return [isolated.page_info(page, i) for i, page in enumerate(doc)]
 
 
 def bounds(info):

@@ -14,7 +14,7 @@ from math import atan2, ceil, cos, floor, sin
 from pathlib import Path
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
+from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QFontMetricsF, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
                            QShortcut, QTransform)
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import (QApplication, QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QApplication, QAbstractItemView, QCheckBox, QColo
                                QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QTabBar, QTableWidget, QTableWidgetItem,
                                QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
-from app.core import aec, rendering, symbols
+from app.core import aec, rendering, symbols, takeoff
 
 from . import BATCH_LINK, COLLABORATION, engine, geometry as G, preview
 from .canvas import (LAYOUTS, POINTER_SIZES, PageLayer, PdfCanvas, layout_pages, page_rect, pointer_pixmap, pointer_size,
@@ -274,6 +274,30 @@ def outline(item):
     return [tuple(q) for q in p]
 
 
+def pick_outline(item):
+    """The outline a markup is picked and marked by: a text box's frame, the outline kept with a sticky note, pen strokes or
+    odd-shaped cloud of another PDF program (it goes along when the markup is moved), else the markup's own outline."""
+    if item.get("box"):
+        x0, y0, x1, y1 = text_box(item)
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    native = item.get("native") or {}
+    if native.get("hit"):
+        dx, dy = (item["points"][0][i] - native["points"][0][i] for i in (0, 1))
+        return [(x + dx, y + dy) for x, y in native["hit"]]
+    return outline(item)
+
+
+def text_box(item):
+    """(x0, y0, x1, y1) of the frame of a text box or callout that came from another PDF program."""
+    return tuple(item["points"][0][i % 2] + v for i, v in enumerate(item["box"]))
+
+
+def fixed_shape(item):
+    """A markup of another PDF program that has no equal here (sticky note icon, several pen strokes, odd-shaped cloud): it
+    can be moved, deleted and answered, but not reshaped or restyled, so it never turns into something else."""
+    return bool((item.get("native") or {}).get("hit"))
+
+
 def box_handles(points, angle, px):
     """A snapshot's outer box on screen: its 4 corners, the middle of its top edge, and the rotate knob 24 screen pixels
     above that edge (it turns with the box)."""
@@ -369,6 +393,32 @@ def arrow_head(painter, start, tip, size, colour):
     painter.drawPolygon(QPolygonF([QPointF(*tip), wing(.42), wing(-.42)]))
 
 
+def paint_text_box(painter, item, style, min_width):
+    """22 Dec 2026: a text box or callout that came from another PDF program and was changed here: its frame and background,
+    the text wrapped inside it, the line and the arrow head. The saved PDF draws the same (aec._text_box_look)."""
+    points, own, size = [tuple(p) for p in item["points"]], item.get("style") or {}, style["font"]
+    colour, width = QColor(style["color"]), max(style["width"], min_width)
+    font = QFont("Arial")
+    font.setPixelSize(100)
+    measure = QFontMetricsF(font).horizontalAdvance
+    x0, y0, x1, y1 = text_box(item)
+    pad = aec.BOX_PAD
+    lines = aec.wrap_text(item.get("name") or "", x1 - x0 - 2 * pad, lambda t: measure(t) * size / 100)
+    y1 = max(y1, y0 + 2 * pad + len(lines) * size * 1.15)
+    painter.setBrush(Qt.NoBrush)
+    if len(points) > 1:
+        painter.setPen(stroke(colour, width, "solid"))
+        painter.drawPolyline(QPolygonF([QPointF(*p) for p in points]))
+        arrow_head(painter, points[-2], points[-1], max(6, width * 5), colour)
+    painter.setPen(stroke(colour, max(own["width"], min_width), "solid") if own.get("width") else Qt.NoPen)
+    painter.setBrush(QColor(own["fill"]) if own.get("fill") else Qt.NoBrush)
+    painter.drawRect(QRectF(x0, y0, x1 - x0, y1 - y0))
+    text = QPainterPath()
+    for row, line in enumerate(lines):
+        text.addText(0, (row * 1.15 + .9) * 100, font, line)
+    painter.fillPath(QTransform(size / 100, 0, 0, size / 100, x0 + pad, y0 + pad).map(text), colour)
+
+
 def paint_item(painter, item, units, min_width, value_text=None, draft=False, picture=None):
     """`picture`: a snapshot's QImage (kind "snapshot"); without it a placeholder box is drawn while it loads."""
     if item.get("erasure"):   # 16 Dec 2026: an Erase Content record leaves no mark on the page (Markups list only)
@@ -387,6 +437,9 @@ def paint_item(painter, item, units, min_width, value_text=None, draft=False, pi
             painter.setBrush(colour)
             painter.drawEllipse(QPointF(x, y), r, r)
             draw_text(painter, str(index + 1), x, y, r * 1.05, "white", halo=False)
+        return
+    if item.get("box"):
+        paint_text_box(painter, item, style, min_width)
         return
     if kind == "label":
         if points:
@@ -536,13 +589,18 @@ class MarkupLayer(QGraphicsItem):
         for scale_record in tool.page_scales(self.page):
             if scale_record.get("region"):
                 paint_item(painter, {"kind": "scale-region", "points": scale_record["region"]}, tool.units, 1.2 / scale)
+        in_pdf = tool.natives()[0]
         for item in tool.page_items(self.page):
+            if tool.paint_ghost(painter, item):
+                continue
             shown, value = item, None
             if tool.drag and tool.drag.get("id") == item["id"] and tool.drag.get("preview"):
                 shown = {**item, "points": tool.drag["preview"], "angle": tool.drag.get("angle", item.get("angle"))}
                 value = tool.preview_text(shown)
             if tool.live_style and tool.live_style[0] == item["id"]:   # Line width slider being dragged
                 shown = {**shown, "style": {**(shown.get("style") or {}), **tool.live_style[1]}}
+            if item["id"] in in_pdf and (shown is item or takeoff.native_offset(shown, tool.job["pages"][item["page"]]) is not None):
+                continue   # 22 Dec 2026: a markup of another PDF program: the page picture shows it with its own look
             picture = tool.snapshot_image(item) if item["kind"] == "snapshot" else None
             paint_item(painter, shown, tool.units, 1.2 / scale, value, picture=picture)
 
@@ -590,13 +648,18 @@ class LiveLayer(QGraphicsItem):
             dragging = tool.drag and tool.drag.get("id") == selected["id"] and tool.drag.get("preview")
             points = tool.drag["preview"] if dragging else selected["points"]
             angle = tool.drag.get("angle", selected.get("angle")) if dragging else selected.get("angle")
-            shape = outline({**selected, "points": points, "angle": angle})
+            shape = pick_outline({**selected, "points": points, "angle": angle})
             pen = QPen(QColor("#1c7ed6"), 1.5 * px, Qt.DashLine)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             if len(shape) > 1:
                 polygon = QPolygonF([QPointF(*p) for p in shape])
-                painter.drawPolygon(polygon) if is_closed(selected) and len(shape) > 2 else painter.drawPolyline(polygon)
+                framed = is_closed(selected) or selected.get("box") or fixed_shape(selected)
+                painter.drawPolygon(polygon) if framed and len(shape) > 2 else painter.drawPolyline(polygon)
+            if selected.get("box") and len(points) > 1:   # a callout's line
+                painter.drawPolyline(QPolygonF([QPointF(*p) for p in points]))
+            if fixed_shape(selected):
+                points = []   # moved as a whole: no corner handles
             painter.setPen(QPen(QColor("#1c7ed6"), 1.2 * px))
             if selected["kind"] == "snapshot":   # its outer box: 4 corner handles and a round rotate handle above it
                 corners, top, knob = box_handles(points, angle, px)
@@ -759,7 +822,7 @@ class ReviewTool(QWidget):
     def __init__(self, shell):
         super().__init__()
         self.shell = shell
-        self.job = None
+        self.job, self._natives, self.ghost = None, (None, {}, {}), None   # _natives, ghost: see natives(), lift_native()
         self.page = 0
         self.tool = "select"
         self.draft, self.cursor, self.snap, self.snap_targets = [], None, None, []
@@ -1351,9 +1414,10 @@ class ReviewTool(QWidget):
                 for left, top, right, bottom in print_tiles(info["width"], info["height"], density):
                     box = (left, top, min(right, ceil(info["width"])), min(bottom, ceil(info["height"])))
                     painter.drawImage(QRectF(left, top, box[2] - left, box[3] - top),
-                                      image_from_png(engine.detail(self.job["path"], info, box, density, thin=False)))
+                                      image_from_png(engine.detail(self.job["path"], info, box, density, thin=False,
+                                                                   marks=self.natives()[1].get(page))))
                 for item in self.job["items"]:
-                    if item["page"] == page:
+                    if item["page"] == page and item["id"] not in self.natives()[0]:
                         paint_item(painter, item, self.units, .6,
                                    picture=self.snapshot_image(item, wait=True) if item["kind"] == "snapshot" else None)
                 painter.restore()
@@ -1401,8 +1465,8 @@ class ReviewTool(QWidget):
             return
         pages = [self.page] if choice == "This page" else list(range(len(self.job["pages"])))
         suggested = Path(settings.value("last_dir", "")) / (Path(self.job["name"]).stem + "-cropped.pdf")
-        source = self.job["path"]
-        preview.save_file(self, lambda target: aec.crop_pdf(source, target, pages, rect), suggested, "PDF (*.pdf)", "Save cropped PDF",
+        source, marks = self.job["path"], self.natives()[1]
+        preview.save_file(self, lambda target: aec.crop_pdf(source, target, pages, rect, marks), suggested, "PDF (*.pdf)", "Save cropped PDF",
                           self.open_path, busy=lambda on: self.shell.busy("Cropping…" if on else ""), failed=self.error)
 
     def checked_tool(self):
@@ -1494,12 +1558,12 @@ class ReviewTool(QWidget):
             self.search_panel.set_state()    # its results belonged to the other drawing
             if hasattr(self.shell, "find_bar"):
                 self.shell.find_bar.tool_changed()   # so did the Find bar's count (10 Dec 2026)
-        self.job = job
+        self.job, self.ghost = job, None
         self.undo_stack, self.redo_stack, self.selected = [], [], None
         self.active_scale = {}
         self.center.setCurrentWidget(self.canvas)
         self.shell.set_document(f"{job['name']} · {len(job['pages'])} page{'s' if len(job['pages']) != 1 else ''}")
-        self.pages.set_pages(job["pages"], lambda p, px=190: engine.thumbnail(job["path"], job["pages"][p], px=px), self.rail_label)
+        self.pages.set_pages(job["pages"], self.page_thumbnail, self.rail_label)
         self.pages.menu_actions = [("Page Labels (Name Builder)…", lambda _page: self.open_page_labels()),
                                    ("Rename page…", self.rename_page), None] + page_actions(self.edit_page)
         self.pages.enable_moving(self.move_page)   # drag a page to another place (14 Dec 2026)
@@ -1531,13 +1595,16 @@ class ReviewTool(QWidget):
         self.snap_targets = []
         self.pages.set_current(page)
         path = self.job["path"]
-        places = layout_pages([work_box(p) for p in self.job["pages"]], self.page_layout, page)   # markups round a sheet get room
+        places = layout_pages([work_box(p) for p in self.job["pages"]], self.page_layout, page,   # markups round a sheet get room
+                              [(p["width"], p["height"]) for p in self.job["pages"]])
         rebuild = force or set(places) != set(self.page_layers)
         if rebuild:
             self.page_layers = {}
             for number, (x, y) in places.items():
                 info = self.job["pages"][number]
-                layer = PageLayer(info, lambda info=info: engine.preview(path, info), lambda box, d, info=info: engine.detail(path, info, box, d))
+                marks = lambda number=number: self.natives()[1].get(number)
+                layer = PageLayer(info, lambda info=info, marks=marks: engine.preview(path, info, marks=marks()),
+                                  lambda box, d, info=info, marks=marks: engine.detail(path, info, box, d, marks=marks()))
                 layer.setPos(x, y)
                 layer.markups = MarkupLayer(self, number, layer)
                 self.page_layers[number] = layer
@@ -1584,8 +1651,9 @@ class ReviewTool(QWidget):
         target = (self.page // pair + step) * pair
         if not self.job or self.page_layout in ("continuous", "cfacing") or not 0 <= target < len(self.job["pages"]):
             return
+        was = self.canvas.on_screen(self.view_rect())
         self.choose_page(target, keep_view=True)
-        (self.canvas.show_top if step > 0 else self.canvas.show_bottom)(self.view_rect())
+        self.canvas.turn_to(self.view_rect(), was, step)
 
     def step_page(self, step):
         if self.job and self.page_layout in ("facing", "cfacing"):   # a pair at a time: its left page
@@ -1695,6 +1763,68 @@ class ReviewTool(QWidget):
         if number != self.page:
             self.choose_page(number, scroll=False)
 
+    # ---- markups that came with the PDF (22 Dec 2026) ----
+    def natives(self):
+        """takeoff.native_marks of the drawing on screen: ({markup id: offset} the PDF draws itself, {page: what changed on
+        its own markups}). Worked out once for every change of the drawing."""
+        job, known = self.job, self._natives
+        if known[0] is not job:
+            known = self._natives = (job, *(takeoff.native_marks(job) if job else ({}, {})))
+        return known[1:]
+
+    def page_thumbnail(self, page, px=190):
+        return engine.thumbnail(self.job["path"], self.job["pages"][page], px=px, marks=self.natives()[1].get(page))
+
+    def redraw_natives(self, before):
+        """A markup the PDF draws was moved, deleted, changed or brought back: the pictures of its page are drawn again; the
+        old ones stay on screen until then, so nothing flashes."""
+        now = self.natives()[1]
+        changed = {p for p in {*before, *now} if before.get(p) != now.get(p)}
+        if self.ghost and self.ghost["page"] not in changed:
+            self.ghost = None
+        for page in changed:
+            layer = self.page_layers.get(page)
+            if layer and layer.requested:
+                layer.load(on_ready=lambda p=page: self.natives_drawn(p), on_error=self.error, keep=True)
+            self.pages.reload_page(page)
+
+    def natives_drawn(self, page):
+        if self.ghost and self.ghost["page"] == page and not self.drag:
+            self.ghost = None
+            self.markups.update()
+        self.canvas.refresh_detail()
+
+    def lift_native(self, item):
+        """Dragging starts on a markup that the PDF draws: its picture alone, to go along with the pointer (the page picture
+        cannot, and drawing it again from its data is what made it look different)."""
+        move = self.natives()[0].get(item["id"])
+        if move is None:
+            return
+        ghost = self.ghost = {"id": item["id"], "page": item["page"], "points": item["points"], "image": None}
+        density = self.canvas.scale_factor() * min(self.canvas.devicePixelRatioF(), 2)
+
+        def done(found):
+            if found and self.ghost is ghost:
+                ghost["rect"], ghost["image"] = found[0], image_from_png(found[1])
+                self.markups.update()
+        run_async(engine.mark_picture, self.job["path"], item["page"], item["native"]["ref"], move, density, done=done, failed=lambda _m: None)
+
+    def paint_ghost(self, painter, item):
+        """The lifted markup at the pointer, and where it was dropped until the page picture shows it there. True when drawn."""
+        ghost = self.ghost
+        if not ghost or ghost["id"] != item["id"] or ghost["page"] != item["page"] or not ghost["image"]:
+            return False
+        dragged = self.drag and self.drag.get("id") == item["id"] and self.drag.get("preview")
+        points = self.drag["preview"] if dragged else item["points"]
+        moves = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(ghost["points"], points)]
+        dx, dy = moves[0]
+        if len(points) != len(ghost["points"]) or any(abs(x - dx) + abs(y - dy) > .05 for x, y in moves):
+            return False   # a handle is dragged: it is reshaped, so the app draws it
+        if abs(dx) + abs(dy) > .01:
+            x0, y0, x1, y1 = ghost["rect"]
+            painter.drawImage(QRectF(x0 + dx, y0 + dy, x1 - x0, y1 - y0), ghost["image"])
+        return True
+
     # ---- data helpers ----
     def item(self, item_id):
         return next((i for i in self.job["items"] if i["id"] == item_id), None) if self.job and item_id else None
@@ -1756,12 +1886,14 @@ class ReviewTool(QWidget):
         if history:
             self.undo_stack = (self.undo_stack + [previous])[-200:]
             self.redo_stack = []
-        redraw = saved["path"] != self.job["path"]
+        redraw, drawn = saved["path"] != self.job["path"], self.natives()[1]
         self.job = saved
         if self.selected and not self.item(self.selected):
             self.selected = None
         self.save_label.setText("Saved")
         self.reload_drawing() if redraw else self.refresh()
+        if not redraw:
+            self.redraw_natives(drawn)
         if getattr(self, "live_sync", False) and not getattr(self, "_merging", False):
             self.publish_timer.start()
         return True
@@ -1782,8 +1914,7 @@ class ReviewTool(QWidget):
 
     def reload_drawing(self):
         """The stored PDF changed (Erase Content, or its Undo / Redo): new page pictures, thumbnails and snap points."""
-        job = self.job
-        self.pages.set_pages(job["pages"], lambda p, px=190: engine.thumbnail(job["path"], job["pages"][p], px=px), self.rail_label)
+        self.pages.set_pages(self.job["pages"], self.page_thumbnail, self.rail_label)
         self.choose_page(self.page, force=True, keep_view=True)
 
     # ---- tools ----
@@ -2071,6 +2202,16 @@ class ReviewTool(QWidget):
                 if any(G.dist(p, point) < max(5, style["font"] * .75) + tolerance for p in item["points"]):
                     return item["id"]
                 continue
+            if item.get("box") or fixed_shape(item):
+                ring = pick_outline(item)
+                if item["kind"] == "cloud" and not style["fill"]:   # like any cloud: along its edge
+                    hit = any(G.segment_distance(point, a, b) < tolerance for a, b in zip(ring, ring[1:] + ring[:1]))
+                else:
+                    hit = G.inside_polygon(point, ring) or any(G.segment_distance(point, a, b) < tolerance for a, b in zip(ring, ring[1:] + ring[:1])) \
+                        or any(G.segment_distance(point, a, b) < tolerance for a, b in zip(item["points"], item["points"][1:]))
+                if hit:
+                    return item["id"]
+                continue
             if item["kind"] in TEXT_KINDS:
                 lines = (item.get("name") or "").split("\n")
                 x, y = item["points"][0]
@@ -2105,13 +2246,15 @@ class ReviewTool(QWidget):
                 return
         elif selected and selected["page"] == self.page and not selected.get("erasure"):
             handle = next((i for i, p in enumerate(selected["points"]) if G.dist(p, point) < 7 / self.canvas.scale_factor()), -1)
-            if handle >= 0:
+            if handle >= 0 and not fixed_shape(selected):
                 self.drag = {"id": selected["id"], "handle": handle, "origin": point, "points": selected["points"], "moved": False}
+                self.lift_native(selected)
                 return
         self.selected = self.hit_test(point)
         self.refresh()
         if self.selected:
             self.drag = {"id": self.selected, "handle": -1, "origin": point, "points": self.item(self.selected)["points"], "moved": False}
+            self.lift_native(self.item(self.selected))
 
     def move_drag(self, raw):
         drag = self.drag
@@ -2157,15 +2300,18 @@ class ReviewTool(QWidget):
     def end_drag(self):
         drag, self.drag, self.snap = self.drag, None, None
         if not drag["moved"] or not drag.get("preview"):
+            self.ghost = None   # a click: the page picture goes on showing it
             self.markups.update()
             self.live.update()
             return
         item = self.item(drag["id"])
         if is_closed(item) and item["kind"] not in BOX_KINDS and G.self_intersects([tuple(p) for p in drag["preview"]]):
             self.error("That edit would make the boundary cross itself.")
+            self.ghost = None
             self.markups.update()
             return
-        self.update_item(drag["id"], points=drag["preview"], **({"angle": drag["angle"]} if drag.get("box") else {}))
+        if not self.update_item(drag["id"], points=drag["preview"], **({"angle": drag["angle"]} if drag.get("box") else {})):
+            self.ghost = None
 
     def update_item(self, item_id, **patch):
         items = []
@@ -2544,7 +2690,8 @@ class ReviewTool(QWidget):
             font = QDoubleSpinBox(decimals=0, minimum=4, maximum=96, value=style["font"])
             font.editingFinished.connect(lambda f=font: self._set_style(item, font=f.value()))
             grid.addRow("Text size (pt)", font)
-        appearance.setVisible(item["kind"] != "snapshot" and not item.get("erasure"))   # a snapshot is the drawing itself; an erase record is not drawn
+        # a snapshot is the drawing itself; an erase record is not drawn; a note icon, pen strokes... of another program keep their look
+        appearance.setVisible(item["kind"] != "snapshot" and not item.get("erasure") and not fixed_shape(item))
         form.addWidget(appearance)
         stamp = lambda v: time.strftime("%Y-%m-%d %H:%M", time.localtime(v)) if v else "—"
         form.addWidget(QLabel(f"Author: {item.get('author') or '—'}<br>Created: {stamp(item.get('created'))}<br>Modified: {stamp(item.get('modified'))}",
@@ -2643,8 +2790,9 @@ class ReviewTool(QWidget):
                          turn=((item.get("turn") or 0) + 90) % 360)
 
     def _set_name(self, item, value):
-        value = value.strip()[:100]
-        if value and value != item["name"]:
+        # a text box keeps all its words (22 Dec 2026: leaving the Text box of a long one from another program cut it to 100)
+        value = value.strip()[:2000 if item["kind"] in TEXT_KINDS else 100]
+        if value and value != item["name"].strip():
             if item["kind"] not in TEXT_KINDS:
                 settings.setValue(f"subject/{'line' if is_line(item) else item['kind']}", value)
             self.update_item(item["id"], name=value)
@@ -2755,7 +2903,7 @@ class ReviewTool(QWidget):
             self.error(str(error))
             return False
         self.job = saved
-        self.pages.set_pages(saved["pages"], lambda p, px=190: engine.thumbnail(saved["path"], saved["pages"][p], px=px), self.rail_label)
+        self.pages.set_pages(saved["pages"], self.page_thumbnail, self.rail_label)
         self.pages.set_current(self.page)
         self.refresh()
         self.info(f"{len(labels)} pages labelled." if labels else "Page labels reset to page numbers.")
@@ -3072,7 +3220,8 @@ class ReviewTool(QWidget):
         box = (max(0, floor(rect[0])), max(0, floor(rect[1])), min(ceil(info["width"]), ceil(rect[2])), min(ceil(info["height"]), ceil(rect[3])))
         try:
             density = min(4.0, 440 / max(box[2] - box[0], box[3] - box[1], 1))
-            image = image_from_png(engine.detail(self.job["path"], info, box, density, annots=True, gray=False, thin=False))
+            image = image_from_png(engine.detail(self.job["path"], info, box, density, annots=True, gray=False, thin=False,
+                                                 marks=self.natives()[1].get(self.page)))
         except Exception:
             return None
         if markups:
@@ -3082,7 +3231,7 @@ class ReviewTool(QWidget):
                 painter.scale(image.width() / max(box[2] - box[0], 1), image.height() / max(box[3] - box[1], 1))
                 painter.translate(-box[0], -box[1])
                 for item in self.job["items"]:
-                    if item["page"] == self.page:
+                    if item["page"] == self.page and item["id"] not in self.natives()[0]:
                         paint_item(painter, item, self.units, .6,
                                    picture=self.snapshot_image(item, wait=True) if item["kind"] == "snapshot" else None)
             finally:
@@ -3354,7 +3503,7 @@ class ReviewTool(QWidget):
                 return
             then and then(index)
             numbers ={entry["page"]: entry["number"] + (f" · {entry['revision']}" if entry["revision"] else "") for entry in index}
-            self.pages.set_pages(job["pages"], lambda p, px=190: engine.thumbnail(job["path"], job["pages"][p], px=px),
+            self.pages.set_pages(job["pages"], self.page_thumbnail,
                                  lambda info: self.rail_label(info) if job.get("page_labels") else
                                  f"Page {info['page'] + 1}" + (f"\n{numbers[info['page']]}" if numbers.get(info["page"]) else ""))
             self.search_panel.show_index(index, (job.get("sheet_index_template") or {}).get("separator", "   "))

@@ -812,17 +812,19 @@ def _sheet_changes(old_path, new_path, old_page, new_page):
     what += [f"Text {label}: " + " ".join(dict.fromkeys(t for t, _ in words))[:80] for label, words in
              (("added", words_added), ("removed", words_removed)) if words]
     with pymupdf.open(old_path) as before, pymupdf.open(new_path) as after:
-        notes = lambda page: [(a.type[1], list(a.rect), (a.info.get("content") or "").strip()) for a in page.annots()
+        notes = lambda page: [(a.type[1], list(a.rect), (a.info.get("content") or "").strip(), a.xref) for a in page.annots()
                               if a.type[1] not in ("Popup", "Link", "Widget")]
+        # a markup in the app (MARK_REF) goes along to the new sheet by itself: that it is not on it is no change of the sheet
+        marked = set(isolated.mark_refs(before, before[old_page]).values())
         mine, theirs = notes(before[old_page]), notes(after[new_page])
-    for kind, rect, text in mine:
+    for kind, rect, text, xref in mine:
         x0, y0, x1, y1 = ctx.aln.rect(rect)
         hit = next((t for t in theirs if t[0] == kind and t[2] == text and all(abs(u - v) < 3 for u, v in zip(t[1], (x0, y0, x1, y1)))), None)
         if hit:
             theirs.remove(hit)
-        else:
+        elif xref not in marked:
             what.append(f"Annotation removed: {kind} {text[:40]}".strip())
-    what += [f"Annotation added: {kind} {text[:40]}".strip() for kind, _, text in theirs]
+    what += [f"Annotation added: {kind} {text[:40]}".strip() for kind, _, text, _ in theirs]
     return {"changed": bool(what), "what": what[:8], "regions": len(regions)}
 
 def _alignment(old_path, new_path, old_page, new_page, info):
@@ -841,6 +843,8 @@ def _write_slip(old_path, new_path, target, order, stamp):
     """Write the slipped set in `order` (see slip_sheet). Kept old sheets get the SUPERSEDED box when `stamp` is on."""
     import pymupdf
     with pymupdf.open(old_path) as old, pymupdf.open(new_path) as new, pymupdf.open() as out:
+        isolated.group_links(old, True)
+        isolated.group_links(new, True)
         for kind, page in order:
             out.insert_pdf(new if kind == "new" else old, from_page=page, to_page=page)
             if kind == "old":   # hidden word (render mode 3 = invisible), stamped or not; it moves with the page
@@ -854,8 +858,9 @@ def _write_slip(old_path, new_path, target, order, stamp):
                 size = min(box.height * .5, box.width * .9 / pymupdf.get_text_length("SUPERSEDED", "helv", 1))
                 sheet.insert_textbox(box + (0, (box.height - size * 1.2) / 2, 0, 0), "SUPERSEDED", fontsize=size,
                                      color=(.8, .1, .1), align=1, fontname="helv", overlay=True)
+        isolated.group_links(out, False)
         out.save(target, garbage=3, deflate=True)
-        return [{"page": i, "width": p.rect.width, "height": p.rect.height, "label": isolated.page_label(p)} for i, p in enumerate(out)]
+        return [isolated.page_info(p, i) for i, p in enumerate(out)]
 
 
 # ---- markup packages (collaboration) ----------------------------------------------------------------------------
@@ -1030,10 +1035,14 @@ def export_pdf(job, target, ocr_layer=True, looks=None):
                 words = json.loads(cache.read_text(encoding="utf8"))
                 text[page] = [w for w in words if w[5] == "ocr"]
     return isolated.invoke("app.core.aec:_export_pdf", job["path"], str(target), job["items"], text, bookmarks(job),
-                           job.get("page_labels"), looks or {}, job.get("scales") or [])
+                           job.get("page_labels"), looks or {}, job.get("scales") or [], *takeoff.native_marks(job))
 
 
 # ---- saved markups stay markups (14 December 2026) ------------------------------------------------------------------------
+# 22 Dec 2026: markups made in other PDF programs are no longer taken out of the PDF and drawn again from their basic data
+# (callouts lost their box, text landed on the leader): they stay in the PDF, which shows them with their own look, and
+# their item here only points at them (item["native"], see isolated.MARK_REF and takeoff.native_offset). The text below
+# holds for the markups this app wrote itself.
 # Before, a PDF saved with markups and opened again showed them as part of the drawing: not selectable, not in the list.
 # Now every markup the app writes carries its own record (/SketsItem: the item as JSON, plus the annotation's /Rect and text
 # when written), and opening a PDF turns its annotations back into markups: the app's own exactly as they were (unless a
@@ -1046,7 +1055,8 @@ SCALES_KEY = "SketsScales"
 
 
 def import_annots(path, pages):
-    """(items, scales) read from the PDF's annotations; the taken ones are removed from `path` (the app's working copy)."""
+    """(items, scales) read from the PDF's annotations. `path` is the app's WORKING COPY, never the user's file: the app's own
+    markups are removed from it, those of other programs stay and get their MARK_REF."""
     return isolated.invoke("app.core.aec:_import_annots", str(path), pages)
 
 
@@ -1098,13 +1108,16 @@ def _foreign_item(doc, page, annot):
         style["line"] = "dashed"
     corners = [(rect.x0, rect.y0), (rect.x1, rect.y1)]
     cloudy = (border.get("clouds") or 0) > 0   # PyMuPDF gives -1 for "no cloudy border"
-    points, name = None, text.split("\n")[0][:100] if text else (info.get("subject") or annot.type[1])
+    points, name, box = None, text.split("\n")[0][:100] if text else (info.get("subject") or annot.type[1]), None
     if kind in ("Square", "Circle"):
         points, kind = corners, "cloud" if cloudy else ("rectangle" if kind == "Square" else "ellipse")
         if annot.colors.get("fill"):   # a solid reviewer fill (Bluebeam draws it multiplied) is shown see-through, so the drawing stays readable
             style.update(fill=hexcol(annot.colors["fill"]), opacity=annot.opacity if 0 < annot.opacity < 1 else .35)
     elif kind == "Polygon":
-        points, kind = (corners, "cloud") if cloudy else (vis(annot.vertices or []), "polygon")
+        points, kind = vis(annot.vertices or []), "polygon"
+        if cloudy and points:   # the box round its corner points (22 Dec 2026: round the bumps too, so an edited cloud grew)
+            xs, ys = [x for x, _ in points], [y for _, y in points]
+            points, kind = [(min(xs), min(ys)), (max(xs), max(ys))], "cloud"
     elif kind == "PolyLine":
         points, kind = vis(annot.vertices or []), "polyline"
     elif kind == "Line":
@@ -1123,23 +1136,38 @@ def _foreign_item(doc, page, annot):
     elif kind in ("FreeText", "Text"):
         if not text:
             return None
-        size = re.search(r"([\d.]+)\s+Tf", doc.xref_get_key(annot.xref, "DA")[1] or "")
-        colour = re.search(r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+rg", doc.xref_get_key(annot.xref, "DA")[1] or "")
-        style = {"color": hexcol([float(v) for v in colour.groups()]) if colour else style["color"],
-                 "font": max(4, min(96, float(size.group(1)))) if size else None}
+        written = doc.xref_get_key(annot.xref, "DA")[1] or ""   # e.g. "1 0 0 rg /Helv 12 Tf"
+        size = re.search(r"([\d.]+)\s+Tf", written)
+        colour = re.search(r"((?:[\d.]+\s+){3})rg\b|((?:[\d.]+\s+){4})k\b|([\d.]+\s+)g\b", written)
+        colour = [float(v) for v in next(filter(None, colour.groups())).split()] if colour else None
+        if colour and len(colour) != 3:   # grey, or cyan magenta yellow black (22 Dec 2026: "0 g", black, came in as red)
+            colour = colour * 3 if len(colour) == 1 else [(1 - min(1, v)) * (1 - min(1, colour[3])) for v in colour[:3]]
+        frame = style["width"] if annot.type[1] == "FreeText" else None
+        ground = style["color"] if annot.type[1] == "FreeText" else None   # a text box's /C is its background, not its text
+        style = {"color": hexcol(colour) if colour else "#000000" if ground else style["color"],
+                 "font": max(4, min(96, float(size.group(1)))) if size and float(size.group(1)) else None}
         name, kind, points = text[:2000], "label", [(rect.x0, rect.y0)]
-        callout = doc.xref_get_key(annot.xref, "CL")[1] if kind == "label" and annot.type[1] == "FreeText" else ""
-        nums = [float(v) for v in re.findall(r"-?[\d.]+", callout or "")]
-        if len(nums) in (4, 6):   # a callout: arrow tip (and knee) in PDF space, then the text box
+        if annot.type[1] == "FreeText":
+            # 22 Dec 2026: its text box, for when it becomes an app markup: /Rect less /RD, as /Rect holds a callout's line too
+            # (before, the text started at the far end of that larger area and lay on the line)
             m = page.transformation_matrix * rm
-            ends = [tuple(pymupdf.Point(nums[i], nums[i + 1]) * m) for i in range(0, len(nums) - 2, 2)]
-            # 15 Dec 2026: an app callout runs text -> bend -> tip (this was tip first, so the arrow pointed at the text)
-            kind, points = "leader", [(rect.x0, rect.y0 + (style["font"] or 12) * 1.2)] + ends[::-1]
+            numbers = lambda key: [float(v) for v in re.findall(r"-?[\d.]+", doc.xref_get_key(annot.xref, key)[1] or "")]
+            outer, inset = pymupdf.Rect(numbers("Rect")[:4]).normalize(), (numbers("RD") + [0] * 4)[:4]
+            inner = (pymupdf.Rect(outer.x0 + inset[0], outer.y0 + inset[1], outer.x1 - inset[2], outer.y1 - inset[3]) * m).normalize()
+            points = [(inner.x0, inner.y0)]
+            nums = numbers("CL")
+            # only a callout has a line (PDF 32000-1, table 174): PyMuPDF writes one to the page's corner into every text box
+            if len(nums) in (4, 6) and doc.xref_get_key(annot.xref, "IT")[1] == "/FreeTextCallout":   # arrow tip (and knee), then the text
+                # 15 Dec 2026: an app callout runs text -> bend -> tip (this was tip first, so the arrow pointed at the text)
+                kind, points = "leader", [tuple(pymupdf.Point(nums[i], nums[i + 1]) * m) for i in range(0, len(nums), 2)][::-1]
+            box = [round(v, 3) for v in (inner.x0 - points[0][0], inner.y0 - points[0][1], inner.x1 - points[0][0], inner.y1 - points[0][1])]
+            style.update(width=frame, fill=ground, opacity=1.0 if ground else None)
     # 16 Dec 2026: a pen stroke or line that repeats a point (TCY interior elevations) stopped the whole PDF from opening
     points = list(dict.fromkeys(tuple(p) for p in points or []))
     if len(points) < takeoff.ANNOTATION_POINTS.get(kind, (1,))[0] or (kind in takeoff.BOX_KINDS and any(a == b for a, b in zip(*points))):
         return None
-    return {"kind": kind, "points": points, "name": name or kind, "comment": text if kind not in ("label", "leader") and text != name else "",
+    return {"kind": kind, "points": points, "name": name or kind, "box": box,
+            "comment": text if kind not in ("label", "leader") and text != name else "",
             "style": {k: v for k, v in style.items() if v is not None}, "author": (info.get("title") or "")[:80],
             "created": _pdf_date(info.get("creationDate")), "modified": _pdf_date(info.get("modDate"))}
 
@@ -1155,31 +1183,37 @@ def _import_annots(path, pages):
                 scales = [takeoff.Calibration(**s).model_dump() for s in json.loads(raw[1])]
             except (ValueError, TypeError, ValidationError):
                 scales = []
-        taken_any = False
+        changed = False
         for number, page in enumerate(doc):
-            info, found = pages[number], {}
+            info, found, own = pages[number], {}, set()
             annots = list(page.annots() or [])
             parent = {a.xref: (doc.xref_get_key(a.xref, "IRT")[1].split(" ")[0], doc.xref_get_key(a.xref, "RT")[1]) for a in annots}
             for a in annots:
                 kind = a.type[1]
                 if kind in ("Popup", "Link", "Widget"):
                     continue
+                if doc.xref_get_key(a.xref, isolated.MARK_REF)[0] != "null":   # left by an earlier copy of this drawing
+                    isolated.drop_key(doc, a.xref, isolated.MARK_REF)
+                    changed = True
                 stored = doc.xref_get_key(a.xref, ITEM_KEY)
-                item = None
+                item, kept = None, {}   # kept: what this app knows of a markup that another program drew (status, comment...)
                 if stored[0] == "string":
                     try:
                         item = json.loads(stored[1])
                         written = item.pop("_written", None)
                         now = [round(float(v), 1) for v in re.findall(r"-?[\d.]+", doc.xref_get_key(a.xref, "Rect")[1])]
-                        if item.get("erasure"):   # moving it changes nothing; its text edited in a PDF program wins over its status
+                        if item.pop("native", None):
+                            same = written and written[1] == (a.info.get("content") or "")   # else its text was changed since
+                            kept, item = {k: v for k, v in item.items() if same or k in ("id", "status", "replies")}, None
+                        elif item.get("erasure"):   # moving it changes nothing; its text edited in a PDF program wins over its status
                             if written and written[1] != (a.info.get("content") or ""):
                                 item.update(_erasure_from_text(a.info.get("content") or "", item))
                                 item["_edited"] = True
                         elif written and (written[0] != now or written[1] != (a.info.get("content") or "")):
-                            item = {**(_foreign_item(doc, page, a) or {}), **{k: item.get(k) for k in ("id", "status", "replies", "scale_id")}} \
-                                if _foreign_item(doc, page, a) else None   # moved or retyped in a PDF reviewer since
+                            kept, item = {k: item.get(k) for k in ("id", "status", "replies")}, None   # moved or retyped in a PDF reviewer since
                     except (ValueError, TypeError, AttributeError):
                         item = None
+                native = item is None
                 if item is None:
                     irt, rt = parent[a.xref]
                     if kind == "Text" and irt.isdigit() and rt != "/Group":
@@ -1187,6 +1221,8 @@ def _import_annots(path, pages):
                     if _draws_picture(doc, a):
                         continue   # a reference picture (Bluebeam Image markup): kept and drawn as it is
                     item = _foreign_item(doc, page, a)
+                    if item:
+                        item.update({k: v for k, v in kept.items() if v is not None and not (k == "name" and item["kind"] in ("label", "leader"))})
                 if not item:
                     continue
                 item["page"], item["id"] = number, item.get("id") or uuid.uuid4().hex[:12]
@@ -1209,28 +1245,38 @@ def _import_annots(path, pages):
                             and not any(x.get("text") == r.info["content"].strip() for x in item["replies"]):
                         item["replies"].append({"id": uuid.uuid4().hex[:12], "author": (r.info.get("title") or "")[:80],
                                                 "text": r.info["content"].strip()[:4000], "created": _pdf_date(r.info.get("creationDate"))})
+                item["name"] = item["name"].strip() or item["kind"]
                 try:
-                    takeoff.Measurement(**item)
+                    checked = takeoff.Measurement(**item).model_dump()
                 except (ValidationError, TypeError):
                     continue
+                if native:   # it stays in the PDF, which shows it; the item points at it
+                    item = checked
+                    item["native"] = {"ref": f"{number}-{a.xref}", "points": [list(p) for p in item["points"]], "meta": _native_meta(item)}
+                    r, ring = (a.rect * page.rotation_matrix).normalize(), None
+                    if kind == "Text" or kind == "Ink" and len([s for s in a.vertices or [] if s]) > 1:   # picked by its area: a
+                        ring = [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)]   # note's icon, all strokes of a pen markup
+                    elif kind == "Polygon" and item["kind"] == "cloud":   # picked along its own edge, unless it is a plain box
+                        ring = [tuple(pymupdf.Point(p) * page.rotation_matrix) for p in a.vertices]
+                        xs, ys = zip(*item["points"])
+                        if all(min(abs(x - v) for v in xs) < 1 and min(abs(y - v) for v in ys) < 1 for x, y in ring):
+                            ring = None
+                    if ring:
+                        item["native"]["hit"] = [[round(x, 2), round(y, 2)] for x, y in ring]
+                    item["native"]["look"] = takeoff.native_look(item)
+                    doc.xref_set_key(a.xref, isolated.MARK_REF, f"({item['native']['ref']})")
+                else:
+                    own.add(a.xref)
+                changed = True
                 found[a.xref] = item
-            # a markup is taken only with everything that hangs on it (group members, replies): deleting it deletes them
-            ok = lambda x: x in found or all(c in found or (parent[c][1] != "/Group") for c, (p, _) in parent.items() if p == str(x))
-            take = {x for x in found if ok(x)}
-            items += [found[x] for x in found if x in take]
-            take |= {c for c, (p, _) in parent.items() if p.isdigit() and int(p) in take
-                     and doc.xref_get_key(c, "StateModel")[0] != "null"}   # an erase record's status goes with it (written again on save)
-            done = set()
-            while True:   # delete whatever taken markup is first on the page now (see isolated.strip_annots for why)
-                annot = next((a for a in page.annots() or [] if a.xref in take and a.xref not in done), None)
-                if annot is None:
-                    break
-                done.add(annot.xref)
-                page.delete_annot(annot)
-                taken_any = True
-        if taken_any:
+            items += found.values()
+            isolated.drop_annots(doc, page, own)   # the app's own markups: drawn by the app, written again on save
+        quick = changed and doc.can_save_incrementally()
+        if quick:   # only what changed goes to the end of the file: at once for a 200 MB set
+            doc.save(path, incremental=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+        elif changed:
             doc.save(path + ".new", garbage=1, deflate=True)
-    if taken_any:
+    if changed and not quick:
         os.replace(path + ".new", path)
     seen = set()
     for item in items:   # ids must be unique (a PDF copied together from two saves can repeat them)
@@ -1244,6 +1290,48 @@ def _import_annots(path, pages):
     return items, scales
 
 
+def _native_meta(item):
+    """What the app may add to another program's markup without drawing it: written to the PDF only when it was changed."""
+    return [item["name"], item.get("comment") or "", item.get("author") or "", item.get("status") or "Open",
+            [r["id"] for r in item.get("replies") or []]]
+
+
+def _write_native(doc, xref, item, moved):
+    """Save for a markup that another program drew: untouched when nothing was changed here. A new comment or note text goes
+    into its /Contents (every PDF program shows it), the status and replies into this app's record on it."""
+    import pymupdf
+    changed = _native_meta(item) != item["native"].get("meta")
+    if changed or moved:
+        doc.xref_set_key(xref, "M", f"({pymupdf.get_pdf_now()})")
+    if not changed:
+        return
+    was, now = item["native"].get("meta") or ["", ""], _native_meta(item)
+    words = item["name"] if item["kind"] in ("label", "leader") else item.get("comment") or item["name"]
+    if was[1] != now[1] or item["kind"] in ("label", "leader") and was[0] != now[0]:
+        doc.xref_set_key(xref, "Contents", pymupdf.get_pdf_str(words))
+    content = doc.xref_get_key(xref, "Contents")
+    record = {"native": True, **{k: item.get(k) for k in ("id", "name", "comment", "author", "status", "replies")},
+              "_written": [[], content[1] if content[0] == "string" else ""]}
+    doc.xref_set_key(xref, ITEM_KEY, _hex(json.dumps(record)))
+
+
+def wrap_text(text, width, measure):
+    """The lines of a text box `width` wide; measure(line) -> its width. A word wider than the box keeps a line of its own."""
+    lines = []
+    for paragraph in text.split("\n"):
+        line = ""
+        for word in paragraph.split(" "):
+            longer = f"{line} {word}" if line else word
+            if line and measure(longer) > width:
+                lines.append(line)
+                line = word
+            else:
+                line = longer
+        lines.append(line)
+    return lines
+
+
+BOX_PAD = 3   # points between a text box's frame and its text (Bluebeam's margin)
 PDF_DASH = {"dashed": (4, 2.5), "dotted": (1, 2)}   # dash / gap in line widths (Line style in Properties)
 LOOK_KINDS = {"area", "perimeter", "volume", "polygon", "rectangle", "highlight", "ellipse", "cloud"}   # drawn by _shape_look
 
@@ -1296,6 +1384,8 @@ def _callout_look(doc, page, annot, item, look):
     p = [tuple(q) for q in item["points"]]
     colour = look.get("color") or "#e03131"
     width, size = float(look.get("width") or 1.5), float(look.get("font") or 12)
+    if item.get("box"):
+        return _text_box_look(doc, page, annot, item, look)
     lines = item["name"].split("\n") if item.get("name") else []   # an arrow: no text
     top = p[0][1] - size * 1.2
     tw = max((pymupdf.get_text_length(line, "helv", size) for line in lines), default=0)
@@ -1321,6 +1411,44 @@ def _callout_look(doc, page, annot, item, look):
         content += (f"BT /Helv {size:.3f} Tf 0 Tr {rgb} rg {at} Td ").encode() + _pdf_text(line) + b" Tj ET\n"
     content += b"Q\n"
     xref, rect = _appearance(doc, page, (x0, y0, x1, y1), content)
+    return annot.xref, xref, rect
+
+
+def _text_box_look(doc, page, annot, item, look):
+    """22 Dec 2026: a text box or callout that came from another PDF program and was changed here: its frame and background,
+    the text wrapped inside it and, for a callout, the line and arrow head. The same picture as review.paint_text_box."""
+    import pymupdf
+    from math import atan2, cos, sin
+    p, own = [tuple(q) for q in item["points"]], item.get("style") or {}
+    width, size, frame = float(look.get("width") or 1.5), float(look.get("font") or 12), float(own.get("width") or 0)
+    bx = [p[0][i % 2] + v for i, v in enumerate(item["box"])]
+    head = max(6, width * 5) if len(p) > 1 else 0
+    lines = wrap_text(item["name"], bx[2] - bx[0] - 2 * BOX_PAD, lambda t: pymupdf.get_text_length(t, "helv", size))
+    tall = BOX_PAD + len(lines) * size * 1.15
+    bx[3] = max(bx[3], bx[1] + tall + BOX_PAD)   # more text than the box held: the box grows down, as on screen
+    pad = head + width + 1
+    x0, y0 = min([bx[0]] + [x for x, _ in p]) - pad, min([bx[1]] + [y for _, y in p]) - pad
+    x1, y1 = max([bx[2]] + [x for x, _ in p]) + pad, max([bx[3]] + [y for _, y in p]) + pad
+    local = lambda q: f"{q[0] - x0:.3f} {y1 - q[1]:.3f}"
+    rgb = lambda value: "%.4f %.4f %.4f" % tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    colour = rgb(look.get("color") or "#e03131")
+    corner = f"{bx[0] - x0:.3f} {y1 - bx[3]:.3f} {bx[2] - bx[0]:.3f} {bx[3] - bx[1]:.3f} re"
+    ops = ["q", f"{colour} RG {width:.3f} w 1 J 1 j"]
+    if len(p) > 1:
+        tip, start = p[-1], p[-2]
+        angle = atan2(tip[1] - start[1], tip[0] - start[0])
+        wings = [(tip[0] - head * cos(angle + o), tip[1] - head * sin(angle + o)) for o in (.42, -.42)]
+        ops += [local(p[0]) + " m", *(local(q) + " l" for q in p[1:]), "S",
+                f"{colour} rg", local(tip) + " m", local(wings[0]) + " l", local(wings[1]) + " l", "h f"]
+    if own.get("fill"):
+        ops += [rgb(own["fill"]) + " rg", corner, "f"]
+    if frame:
+        ops += [f"{frame:.3f} w", corner, "S"]
+    content = "\n".join(ops).encode() + b"\n"
+    for row, line in enumerate(lines):
+        at = local((bx[0] + BOX_PAD, bx[1] + BOX_PAD + row * size * 1.15 + size * .9))
+        content += f"BT /Helv {size:.3f} Tf {colour} rg {at} Td ".encode() + _pdf_text(line) + b" Tj ET\n"
+    xref, rect = _appearance(doc, page, (x0, y0, x1, y1), content + b"Q\n")
     return annot.xref, xref, rect
 
 
@@ -1383,13 +1511,25 @@ def _shape_look(doc, page, annot, item, look):
     return annot.xref, xref, rect
 
 
-def _export_pdf(path, target, items, text, toc=(), labels=None, looks=None, scales=None):
+def _export_pdf(path, target, items, text, toc=(), labels=None, looks=None, scales=None, shown=None, marks=None):
+    """`shown` {markup id: offset}, `marks` {page: ...}: takeoff.native_marks, the markups of other PDF programs that the PDF
+    still draws itself. They are saved as they are."""
     import pymupdf
     hexrgb = lambda value: tuple(int(value[i:i + 2], 16) / 255 for i in (1, 3, 5))
     snapshots, stamps, shaped, records, text_boxes, blank = {}, [], [], [], [], []
     with pymupdf.open(path) as doc:
+        for number, todo in (marks or {}).items():   # those moved or deleted here
+            isolated.place_marks(doc, doc[number], todo)
+        refs, before = {}, {}
+        for number in {item["page"] for item in items}:
+            refs[number] = isolated.mark_refs(doc, doc[number])
+            before.update(_annot_objects(doc, doc[number]))
         for item in items:
             page = doc[item["page"]]
+            if item.get("id") in (shown or {}):
+                _write_native(doc, refs[item["page"]][item["native"]["ref"]], item, any(shown[item["id"]]))
+                before.update(_annot_objects(doc, page, [refs[item["page"]][item["native"]["ref"]]]))
+                continue
             m = page.derotation_matrix
             pts = [pymupdf.Point(p) * m for p in item["points"]]
             look = (looks or {}).get(item.get("id")) or {}
@@ -1444,6 +1584,9 @@ def _export_pdf(path, target, items, text, toc=(), labels=None, looks=None, scal
                 x, y = item["points"][0]
                 anchor = pymupdf.Point(x, y - size * 1.2) * m if kind == "leader" else pts[0]   # a callout's text sits above its line
                 box = pymupdf.Rect(anchor.x, anchor.y, anchor.x + tw, anchor.y + len(rows) * size * 1.25 + size * .5)
+                if item.get("box"):   # a text box from another PDF program: its own frame
+                    b = item["box"]
+                    box = (pymupdf.Rect(x + b[0], y + b[1], x + b[2], y + b[3]) * m).normalize()
                 callout = pts[::-1] if kind == "leader" and len(pts) >= 2 else None   # /CL runs from the arrow tip to the text
                 annot = page.add_freetext_annot(box, item["name"], fontsize=size, text_color=colour, callout=callout,
                                                 line_end=pymupdf.PDF_ANNOT_LE_CLOSED_ARROW)
@@ -1485,7 +1628,7 @@ def _export_pdf(path, target, items, text, toc=(), labels=None, looks=None, scal
                     shaped.append(drawn)
             elif kind == "arrow" and len(item["points"]) == 2:   # its head as big as on screen (MuPDF's grew with the width)
                 shaped.append(_callout_look(doc, page, annot, {**item, "name": ""}, {**(item.get("style") or {}), **look, "color": "#%02x%02x%02x" % tuple(round(c * 255) for c in colour)}))
-            elif kind == "leader" and len(item["points"]) >= 2:
+            elif kind == "leader" and len(item["points"]) >= 2 or item.get("box"):
                 shaped.append(_callout_look(doc, page, annot, item, {**(item.get("style") or {}), **look, "color": "#%02x%02x%02x" % tuple(round(c * 255) for c in colour)}))
                 text_boxes.append((annot.xref, box * ~page.transformation_matrix))   # its text box in PDF space, for /RD
         for page_number, words in text.items():
@@ -1525,17 +1668,43 @@ def _export_pdf(path, target, items, text, toc=(), labels=None, looks=None, scal
         # as written tell whether a PDF reviewer changed it since
         for annot_xref, item in records:
             rect = [round(float(v), 1) for v in re.findall(r"-?[\d.]+", doc.xref_get_key(annot_xref, "Rect")[1])]
-            keep = {k: v for k, v in item.items() if k not in ("value", "perimeter")}
+            keep = {k: v for k, v in item.items() if k not in ("value", "perimeter", "native")}
             content = doc.xref_get_key(annot_xref, "Contents")
             keep["_written"] = [rect, content[1] if content[0] == "string" else ""]
             doc.xref_set_key(annot_xref, ITEM_KEY, _hex(json.dumps(keep)))
         if scales:
             doc.xref_set_key(doc.pdf_catalog(), SCALES_KEY, _hex(json.dumps([{k: v for k, v in s.items() if k != "metres_per_point"} for s in scales])))
+        _restore_annots(doc, before)
+        isolated.clear_refs(doc)
         doc.save(target, garbage=3, deflate=True)
     for snapshot in snapshots.values():
         if snapshot:
             snapshot.close()
     return target
+
+
+def _annot_objects(doc, page, only=None):
+    """{xref: (annotation, its look's xref, the look, its drawing)} of the annotations on the page now, for _restore_annots."""
+    found = {}
+    for xref in only or [xref for xref, *_ in page.annot_xrefs()]:
+        kind, value = doc.xref_get_key(xref, "AP/N")
+        look = int(value.split()[0]) if kind == "xref" else 0
+        look = look if look < doc.xref_length() else 0   # a damaged PDF: the look it names is not there
+        stream = look and doc.xref_is_stream(look)
+        found[xref] = (doc.xref_object(xref, ascii=True), look, doc.xref_object(look, ascii=True) if look else "",   # ascii: a text
+                       doc.xref_stream_raw(look) if stream else None)                                             # in UTF-16 survives
+    return found
+
+
+def _restore_annots(doc, before):
+    """MuPDF draws a page's standard stamps anew whenever an annotation is added to it: put every annotation that came with
+    the PDF back exactly as it was."""
+    for xref, (body, look, look_body, drawing) in before.items():
+        if doc.xref_object(xref, ascii=True) != body:
+            doc.update_object(xref, body)
+        if look and drawing is not None and (doc.xref_stream_raw(look) != drawing or doc.xref_object(look, ascii=True) != look_body):
+            doc.update_stream(look, drawing, compress=False)
+            doc.update_object(look, look_body)
 
 
 ERASURE_SUBJECT = "Erasure"
@@ -1671,14 +1840,18 @@ def _appearance_stamp(doc, page, item, content, opacity, font="Helvetica"):
 
 
 # ---- File tab: Crop pages and Merge PDFs (new files; the source PDFs are never changed) ------------------------------
-def crop_pdf(path, target, pages, rect):
-    """Copy of `path` with the CropBox of `pages` set to `rect` (visible page coordinates, as drawn on screen)."""
-    return isolated.invoke("app.core.aec:_crop_pdf", str(path), str(target), list(pages), [float(v) for v in rect])
+def crop_pdf(path, target, pages, rect, marks=None):
+    """Copy of `path` with the CropBox of `pages` set to `rect` (visible page coordinates, as drawn on screen). `marks`: what
+    the open drawing changed on the PDF's own markups (takeoff.native_marks)."""
+    return isolated.invoke("app.core.aec:_crop_pdf", str(path), str(target), list(pages), [float(v) for v in rect], marks)
 
 
-def _crop_pdf(path, target, pages, rect):
+def _crop_pdf(path, target, pages, rect, marks=None):
     import pymupdf
     with pymupdf.open(path) as doc:
+        for number, todo in (marks or {}).items():
+            isolated.place_marks(doc, doc[number], todo)
+        isolated.clear_refs(doc)
         if not sum(_set_crop(doc[number], rect) for number in pages):
             raise ValueError("The box does not cover any part of the chosen pages.")
         doc.save(target, garbage=3, deflate=True)
@@ -1712,7 +1885,9 @@ def _merge_pdfs(paths, target):
                 if part.needs_pass:
                     raise ValueError(f"{Path(path).name} is password-protected; open it in its own program and save an unprotected copy first.")
                 toc.append([1, Path(path).stem, len(out) + 1])
+                isolated.group_links(part, True)   # grouped Bluebeam markups were left out (22 Dec 2026)
                 out.insert_pdf(part)
+        isolated.group_links(out, False)
         out.set_toc(toc)
         out.save(target, garbage=3, deflate=True)
     return target
@@ -1741,12 +1916,12 @@ def _edit_pdf_pages(path, target, action, page):
         if action == "delete":
             doc.delete_page(page)
         elif action == "copy":
-            doc.fullcopy_page(page, after)                         # an independent copy (its own content and annotations)
+            isolated.copy_page(doc, page, after)                   # an independent copy (its own content and annotations)
         else:
             size = doc[page].rect                                  # visible size, so a rotated sheet gets a same-looking blank
             doc.new_page(after, width=size.width, height=size.height)
         doc.save(target, garbage=3, deflate=True)
-        return [{"page": i, "width": p.rect.width, "height": p.rect.height, "label": isolated.page_label(p)} for i, p in enumerate(doc)]
+        return [isolated.page_info(p, i) for i, p in enumerate(doc)]
 
 
 def edit_pages(job, action, page):
@@ -1821,7 +1996,7 @@ def _reorder_pdf(path, target, order):
     with pymupdf.open(path) as doc:
         doc.select(order)
         doc.save(target, garbage=3, deflate=True)
-        return [{"page": i, "width": p.rect.width, "height": p.rect.height, "label": isolated.page_label(p)} for i, p in enumerate(doc)]
+        return [isolated.page_info(p, i) for i, p in enumerate(doc)]
 
 
 # ---- Review & Takeoff › Content: Erase Content and Snapshot ------------------------------------------------------------
@@ -1860,23 +2035,38 @@ def box_fits(box, size):
 ANNOTS_KEPT = {"Link", "Popup", "Widget", "Redact"}   # never flattened: no picture of their own, form fields, redactions
 
 
-def _flatten_annots(doc, number, box=None):
+def _flatten_annots(doc, number, box=None, marks=None):
     """Turn the PDF's own annotations on page `number` (comments and markups made in Bluebeam, Acrobat ...) that touch
     `box` (unrotated page coordinates; all of them if None) into page content, so Erase and Snapshot treat them as the
     user sees them. Without it a redaction deletes every annotation it touches as a whole (a two-line text box lost
     both lines when only one was boxed) and a snapshot leaves them out. Document.bake flattens every annotation of the
-    document, so the others are hidden from it for that moment and put back. Returns how many were flattened."""
+    document, so the others are hidden from it for that moment and put back. `marks` (22 Dec 2026): those the user moved in the
+    app are taken at their new place, those they deleted or changed there are left alone (the app hides them). Returns the
+    MARK_REF of each one flattened (None for one that is not a markup in the app)."""
     import pymupdf
     page = doc[number]
+    refs, marks = {xref: ref for ref, xref in isolated.mark_refs(doc, page).items()}, marks or {}
+    moved = {xref: marks[ref] for xref, ref in refs.items() if marks.get(ref)}
+    for xref, move in moved.items():
+        isolated.shift_annot(doc, page, xref, *move)
+    page = doc.reload_page(page) if moved else page
     picked = [a.xref for a in page.annots() if a.type[1] not in ANNOTS_KEPT and not a.flags & pymupdf.PDF_ANNOT_IS_HIDDEN
-              and (box is None or a.rect.intersects(box))]
+              and not isolated.is_reply(doc, a.xref)
+              and (box is None or a.rect.intersects(box)) and marks.get(refs.get(a.xref), True) is not None]
+    for xref, (dx, dy) in moved.items():
+        if xref not in picked:
+            isolated.shift_annot(doc, page, xref, -dx, -dy)
     if not picked:
-        return 0
-    refs = lambda value: [int(x) for x in re.findall(r"(\d+)\s+\d+\s+R", value)]
+        return []
+    for xref in picked:
+        if isolated.look_is_broken(doc, xref):
+            isolated.drop_key(doc, xref, "AP")   # drawn from its own points, as on screen
+    numbers = lambda value: [int(x) for x in re.findall(r"(\d+)\s+\d+\s+R", value)]
     kind, value = doc.xref_get_key(page.xref, "Annots")
-    listed = refs(doc.xref_object(int(value.split()[0])) if kind == "xref" else value)
+    listed = numbers(doc.xref_object(int(value.split()[0])) if kind == "xref" else value)
     popups = {x for x in listed if doc.xref_get_key(x, "Subtype")[1] == "/Popup"
-              and doc.xref_get_key(x, "Parent")[0] == "xref" and refs(doc.xref_get_key(x, "Parent")[1])[0] in picked}
+              and doc.xref_get_key(x, "Parent")[0] == "xref" and numbers(doc.xref_get_key(x, "Parent")[1])[0] in picked}
+    popups.update(x for p in picked for x in isolated.with_replies(doc, page, p)[1:])   # a comment on what is now drawing
     saved = {}
     for i in range(doc.page_count):
         xref = doc.page_xref(i)
@@ -1892,7 +2082,7 @@ def _flatten_annots(doc, number, box=None):
             doc.xref_set_key(xref, "Annots", value)
         rest = [x for x in listed if x not in picked and x not in popups]
         doc.xref_set_key(page.xref, "Annots", "[" + " ".join(f"{x} 0 R" for x in rest) + "]" if rest else "null")
-    return len(picked)
+    return [refs.get(x) for x in picked]
 
 
 # ---- Review & Takeoff › Content › Edit Text (14 December 2026) ---------------------------------------------------------
@@ -1912,6 +2102,8 @@ def _text_lines(path, number):
     import pymupdf
     with pymupdf.open(path) as doc:
         page = doc[number]
+        doc.xref_set_key(page.xref, "Annots", "null")   # this in-memory copy: PyMuPDF reads the words of text boxes too, and
+        page = doc.reload_page(page)                    # those are not the sheet's own text (22 Dec 2026)
         out = []
         for block in page.get_text("dict")["blocks"]:
             for line in block.get("lines", []):
@@ -1944,6 +2136,12 @@ def _replace_text(path, target, number, rect, text):
     from math import atan2, degrees
     with pymupdf.open(path) as doc:
         page = doc[number]
+        # the page's own annotations are taken off for the moment: a redaction deletes every annotation it touches, and the
+        # words of a reviewer's text box are not the sheet's text
+        kind, annots = doc.xref_get_key(page.xref, "Annots")
+        if kind != "null":
+            doc.xref_set_key(page.xref, "Annots", "null")
+            page = doc.reload_page(page)
         box = (pymupdf.Rect(rect) * page.derotation_matrix).normalize()
         lines = [line for block in page.get_text("rawdict")["blocks"] for line in block.get("lines", [])
                  if any(c["c"].strip() for span in line["spans"] for c in span["chars"])]
@@ -1971,11 +2169,6 @@ def _replace_text(path, target, number, rect, text):
         font = MONO14[(bold, italic)] if flags & 8 else BASE14[(bool(flags & 4), bold, italic)]
         colour = tuple(((first["color"] >> s) & 255) / 255 for s in (16, 8, 0))
         printed = None if shown or round(turn) % 180 else _printed_words(page, here, old)
-        # the page's own annotations are taken off for the moment: a redaction deletes every annotation it touches
-        kind, annots = doc.xref_get_key(page.xref, "Annots")
-        if kind != "null":
-            doc.xref_set_key(page.xref, "Annots", "null")
-            page = doc[number]
         try:
             for c in (c for l in twins for span in l["spans"] for c in span["chars"]):   # a small box in each letter, so
                 r = pymupdf.Rect(c["bbox"])                                               # no neighbour goes with it
@@ -2058,9 +2251,12 @@ def erase_region(job, pages, rect, source=None, shape=None):
     if shape:
         rect = [min(x for x, _ in shape), min(y for _, y in shape), max(x for x, _ in shape), max(y for _, y in shape)]
     target, edits = _next_copy(job)
-    count = isolated.invoke("app.core.aec:_erase_region", job["path"], str(target), [int(p) for p in pages], [float(v) for v in rect],
-                            None if source is None else int(source), shape)
+    shown, marks = takeoff.native_marks(job)
+    count, flat = isolated.invoke("app.core.aec:_erase_region", job["path"], str(target), [int(p) for p in pages], [float(v) for v in rect],
+                                  None if source is None else int(source), shape, marks)
     items, snapshots = erase_snapshots(job, pages, rect, source, shape)
+    # a markup of another PDF program that the box touched is part of the drawing now: no longer a markup (22 Dec 2026)
+    items = [i for i in items if not (i["id"] in shown and i["native"]["ref"] in flat.get(i["page"], ()))]
     return {"path": str(target), "page_edits": edits, "erased": count, "items": items, "snapshots": snapshots}
 
 
@@ -2277,6 +2473,7 @@ def _dominant_font(path, max_pages):
     with pymupdf.open(path) as doc:
         pages = min(len(doc), max_pages)
         for number in range(pages):
+            doc.xref_set_key(doc[number].xref, "Annots", "null")   # this in-memory copy: the drawing's font, not a reviewer's
             for block in doc[number].get_text("dict")["blocks"]:
                 for line in block.get("lines", ()):
                     for span in line.get("spans", ()):
@@ -2413,25 +2610,26 @@ def _add_watermark(path, target, pages, spec):
     return done
 
 
-def watermark_preview(path, page, spec, px=760):
+def watermark_preview(path, page, spec, px=760, marks=None):
     """The page `page` of `path` with the watermark drawn in, `px` pixels on its long side (the dialog's exact preview:
     a watermark behind the drawing is hidden under white fills, which only the real result shows)."""
-    return isolated.invoke("app.core.aec:_watermark_preview", str(path), int(page), dict(spec), int(px))
+    return isolated.invoke("app.core.aec:_watermark_preview", str(path), int(page), dict(spec), int(px), marks)
 
 
-def _watermark_preview(path, number, spec, px):
+def _watermark_preview(path, number, spec, px, marks=None):
     import pymupdf
     with _watermark_stamp_doc(spec) as stamp, pymupdf.open(path) as doc:
         doc.select([number])   # this in-memory copy only
-        page = doc[0]
+        page = isolated.place_marks(doc, doc[0], marks) if marks else doc[0]
         _stamp_page(page, stamp, spec)
+        page = isolated.ready_to_draw(doc, page)
         scale = px / max(page.rect.width, page.rect.height, 1)
         return page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), annots=True).tobytes("png")
 
 
-def _erase_region(path, target, pages, rect, source=None, shape=None):
+def _erase_region(path, target, pages, rect, source=None, shape=None, marks=None):
     import pymupdf
-    done = 0
+    done, flat = 0, {}
     with pymupdf.open(path) as doc:
         size = lambda page: (page.rect.width, page.rect.height)
         source_size = size(doc[source]) if source is not None else None
@@ -2446,7 +2644,8 @@ def _erase_region(path, target, pages, rect, source=None, shape=None):
                 dx, dy = place[0] - rect[0], place[1] - rect[1]
                 poly = [tuple(pymupdf.Point(x + dx, y + dy) * page.derotation_matrix) for x, y in shape]
                 box = pymupdf.Rect(min(x for x, _ in poly), min(y for _, y in poly), max(x for x, _ in poly), max(y for _, y in poly))
-            if _flatten_annots(doc, number, box):
+            flat[number] = _flatten_annots(doc, number, box, (marks or {}).get(number))
+            if flat[number]:
                 page = doc[number]
             within = (lambda r: box.contains(r)) if poly is None else \
                 (lambda r: all(inside_shape(p, poly) for p in ((r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1))))
@@ -2478,7 +2677,7 @@ def _erase_region(path, target, pages, rect, source=None, shape=None):
         if not done:
             raise ValueError("The box is outside the chosen pages.")
         doc.save(target, garbage=3, deflate=True)
-    return done
+    return done, flat
 
 
 def box_corners(points, angle=0):
@@ -2505,15 +2704,16 @@ def make_snapshot(job, page, rect):
     snap_id = uuid.uuid4().hex
     target = snapshot_file(job["path"], snap_id)
     target.parent.mkdir(parents=True, exist_ok=True)
-    isolated.invoke("app.core.aec:_make_snapshot", job["path"], str(target), int(page), [float(v) for v in rect])
+    isolated.invoke("app.core.aec:_make_snapshot", job["path"], str(target), int(page), [float(v) for v in rect],
+                    takeoff.native_marks(job)[1].get(int(page)))
     return snap_id
 
 
-def _make_snapshot(path, target, number, rect):
+def _make_snapshot(path, target, number, rect, marks=None):
     import pymupdf
     with pymupdf.open(path) as source, pymupdf.open() as out:
         source.select([number])   # this in-memory copy only
-        page = source[0]
+        page = isolated.place_marks(source, source[0], marks) if marks else source[0]
         clip = _visible_box(page, rect)
         if clip is None:
             raise ValueError("The box is outside the page.")
@@ -2643,6 +2843,7 @@ def _split_pdf(path, groups, folder, stem):
     stem = stem or Path(path).stem
     out = []
     with pymupdf.open(path) as doc:
+        isolated.group_links(doc, True)
         for group in groups:
             if not group:
                 continue
@@ -2651,6 +2852,7 @@ def _split_pdf(path, groups, folder, stem):
             with pymupdf.open() as part:
                 for p in group:
                     part.insert_pdf(doc, from_page=p, to_page=p)
+                isolated.group_links(part, False)
                 part.save(str(target), garbage=3, deflate=True)
             out.append(str(target))
     if not out:
@@ -2695,7 +2897,9 @@ def _organize_pdf(path, entries, target):
                     if part.needs_pass:
                         raise ValueError(f"{Path(entry['source']).name} is password-protected; save an unprotected copy first.")
                     where[entry["source"]] = (len(doc), len(part))
+                    isolated.group_links(part, True)
                     doc.insert_pdf(part)
+        isolated.group_links(doc, False)
         order, used = [], set()
         for entry in entries:
             first, count = where[entry["source"]]
@@ -2703,7 +2907,7 @@ def _organize_pdf(path, entries, target):
                 raise ValueError(f"Page {entry['page'] + 1} is not in {Path(entry['source']).name}.")
             index = first + entry["page"]
             if index in used:                                     # a duplicate: its own content, markups, crop and turn
-                doc.fullcopy_page(index, -1)
+                isolated.copy_page(doc, index)
                 index = len(doc) - 1
             used.add(index)
             order.append(index)

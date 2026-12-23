@@ -81,7 +81,8 @@ def _pdf_to_jpg(path, folder, pages, dpi, quality):
     out = []
     with pymupdf.open(path) as doc:
         for p in (pages if pages is not None else range(len(doc))):
-            pix = doc[p].get_pixmap(dpi=dpi, alpha=False)
+            page = isolated.ready_to_draw(doc, doc[p])
+            pix = page.get_pixmap(dpi=dpi, alpha=False)
             target = folder / f"{_stem(path)}-p{p + 1:03d}.jpg"
             pix.save(str(target), jpg_quality=quality)
             out.append(str(target))

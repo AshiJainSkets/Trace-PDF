@@ -146,7 +146,8 @@ TOPICS = [
             ("Fit page (F)", "The whole page in the window (both pages of a pair in the Facing layouts)."),
             ("Zoom out / Zoom in (− / +)", "Smaller or bigger, a step at a time. Or hold <b>Ctrl</b> and roll the mouse wheel: up zooms in, down zooms out, at the cursor."),
             ("Mouse wheel", "Rolls the page up and down (hold <b>Shift</b> to roll it sideways); it stops at the page's edge. In Single page "
-                            "and Facing, rolling on past the bottom (or top) shows the next (or previous) page at the same zoom. "
+                            "and Facing, rolling on past the bottom (or top) shows the next (or previous) page at the same zoom and "
+                            "in the same place, so the drawing does not move sideways. One notch turns one page. "
                             "<b>Ctrl</b> + wheel zooms."),
             ("Actual size (Ctrl+0)", "The <b>1:1</b> button: 100 %, one PDF point to one screen pixel."),
             ("Fit width (Shift+F)", "The page as wide as the window; the part of the page in the middle of the window stays in view."),
@@ -253,7 +254,11 @@ TOPICS = [
                           "so its result always lands in the right drawing."]),
         ("", ("tip", "Merging and cropping PDFs are on the <b>All PDF Tools</b> tab and on the Home page (<b>Merge PDF</b>, <b>Crop PDF</b>; see the topic <b>All PDF Tools</b>).")),
         ("Reopening", "Click <b>File › Recent work</b> on the ribbon: a drop-down lists your last 15 drawings, overlays and comparisons with their tool and date. Choose one to reopen it exactly as you left it."),
-        ("Opening a saved PDF", "Markups in a PDF you open stay markups: those saved by Trace PDF come back exactly as they were (select them, move them, see them in the <b>Markups</b> list with their subject, author, status, comment and replies), and comments from Bluebeam, Acrobat and other PDF reviewers (boxes, clouds, ellipses, polygons, lines, arrows, pen marks, highlights, text boxes and callouts) come in the same way. Saving writes each one once. Stamps from other programs, links and form fields stay in the PDF as they are."),
+        ("Opening a saved PDF", "Markups in a PDF you open stay markups: those saved by Trace PDF come back exactly as they were (select them, move them, see them in the <b>Markups</b> list with their subject, author, status, comment and replies), and so are the comments from Bluebeam, Acrobat and other PDF reviewers (boxes, clouds, ellipses, polygons, lines, arrows, pen marks, highlights, notes, text boxes and callouts). Saving writes each one once. Underlines, stamps and pictures from other programs, links and form fields stay in the PDF as they are; they are shown but not listed."),
+        ("Comments made in another program", "They look <b>exactly as in the program that made them</b> (its fonts, frames, arrow heads, colours), on screen, in print and in the saved PDF. "
+                                             "Opening and saving do not change them. You can select them, move them, delete them, answer them and set their status: their look stays. "
+                                             "If you change the <b>colour, line, text or shape</b> of one, Trace PDF draws that one from then on. "
+                                             "Notes, pen marks of several strokes and clouds of an odd shape can be moved and deleted, not reshaped."),
         ("Sharing your work", "Use <b>Export PDF</b> (a marked-up PDF anyone can open)" + (", <b>Export Excel / CSV</b> (quantities), or a "
                               "markup package / XFDF (see <b>Collaboration</b>)." if COLLABORATION else " or <b>Export Excel / CSV</b> (quantities).")),
         ("", ("warn", "Work is stored inside the program folder. Uninstalling removes it, so export anything you need first."))])),
@@ -869,6 +874,14 @@ TOPICS = [
                          "back, read as comments (as from Bluebeam)."),
                         ("Exported cloud is a plain box, or a callout has no line", "Fixed on 15 December 2026. Save PDF now "
                          "draws clouds with their scallops and callouts with their line and arrow head, as on screen."),
+                        ("Comments from Bluebeam or Acrobat look different (crossed arrows, text in the wrong place)", "Fixed on "
+                         "22 December 2026. They are now shown exactly as their own program drew them. A drawing that you opened "
+                         "before then in <b>Recent work</b> was already changed: open its original PDF again (File › Open). A PDF "
+                         "that you saved with an older Trace PDF keeps the changed look; use the original from the reviewer."),
+                        ("\"list index out of range\" when a PDF is opened", "Fixed on 22 December 2026. The PDF names only some of "
+                         "its pages (for example after joining several PDFs). It opens now; the pages without a name show their number."),
+                        ("The drawing jumps or moves sideways while scrolling", "Fixed on 22 December 2026. Pages keep their place "
+                         "on the screen when you scroll and turn pages; one notch of the wheel turns one page."),
                         ("Dynamic Fill counts the desks in the room's area", "Fixed on 15 December 2026. Closed shapes inside a room are "
                          "now cut out of its area (fill the room again to update an older one)."),
                         ("Exported area or highlight shows only an outline", "Fixed on 14 December 2026. Areas, highlights and filled "

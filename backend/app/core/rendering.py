@@ -17,26 +17,28 @@ def render_bgr(path, pno, scale=1.0, annots=True, clip=None):
     return cv2.cvtColor(np.frombuffer(data, dtype=np.uint8).reshape(h, w, 3), cv2.COLOR_RGB2BGR)
 
 
-def render_png(path, pno, scale=1.0, annots=True, clip=None, *, gray=False, raw=False, clear=False, thin=False):
+def render_png(path, pno, scale=1.0, annots=True, clip=None, *, gray=False, raw=False, clear=False, thin=False, marks=None):
     # AJ225: PNG bytes for the browser viewer, crops and Excel images. clip is in VISIBLE page coordinates, like annotations and words.
     # raw=True (9 December 2026): (width, height, channels, pixels) instead. The page viewers use it: packing a PNG in the
     # worker and unpacking it in the window took up to half of every zoom's wait (84 + 12 ms of 164 on a JHC sheet).
     # clear (21 Dec 2026): a page viewer's picture; round the sheet of a page with markups outside it, see-through (isolated.w_render)
     # thin (22 Dec 2026): Line weights off, every line 1 px wide (isolated._thin_lines); the page viewers only
-    result = isolated.call(isolated.w_render, str(path), pno, scale, annots, clip, gray, not raw, clear, thin)
+    # marks (22 Dec 2026): annotations of the PDF moved or taken away in the app (isolated.place_marks)
+    result = isolated.call(isolated.w_render, str(path), pno, scale, annots, clip, gray, not raw, clear, thin, marks)
     return result[1:] if raw else result[1]
 
 
-def thumbnail_png(path, page, info, *, annots, px=190):
+def thumbnail_png(path, page, info, *, annots, px=190, marks=None):
     # px: the long edge in pixels (190 for the usual page rail; more when the rail is dragged wider, 7 December 2026)
     edge = max(info["width"], info["height"])
     # up to 4 px per point (8 December 2026): the old 1.0 cap held an A4 page at 842 px, soft in a wide rail or the Watermark preview
-    return _thumbnail(str(path), page, min(4.0, px / edge), annots)
+    marks = tuple(sorted((ref, move and tuple(move)) for ref, move in (marks or {}).items()))   # a key for the cache
+    return _thumbnail(str(path), page, min(4.0, px / edge), annots, marks)
 
 
 @lru_cache(maxsize=160)
-def _thumbnail(path, page, scale, annots):
-    return render_png(path, page, scale, annots=annots)
+def _thumbnail(path, page, scale, annots, marks=()):
+    return render_png(path, page, scale, annots=annots, marks=dict(marks))
 
 
 def crop_scale(clip, target_px=560, max_scale=3.0):

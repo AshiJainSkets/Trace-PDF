@@ -8,17 +8,22 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 
 
-def w_render(path, pno, scale, annots, clip, gray, png, clear=False, thin=False):
+def w_render(path, pno, scale, annots, clip, gray, png, clear=False, thin=False, marks=None):
     # AJ180: Worker-side function (must live at module level so it can be sent to the worker). Renders one page.
     # 21 Dec 2026 (workspace): a clip reaching past the sheet of a page with annotations outside it (Bluebeam reference
     # pictures, callouts... on the pasteboard) draws them too, see _pasteboard. clear: the page viewers' pictures; outside
     # the sheet they are see-through (RGBA), so the canvas grey shows there as in Bluebeam. Every other render is as before.
     # annots="outside": the markups round the sheet only, the sheet itself clean (Markup Comparison's updated page).
     # thin (22 Dec 2026, Line weights off, Ctrl+5): every line of the drawing 1 screen pixel wide, see _thin_lines.
+    # marks (22 Dec 2026): the PDF's own annotations that were moved or taken away in the app, see place_marks.
     import pymupdf
     doc = pymupdf.open(path)
     try:
         page = doc[pno]
+        if marks:
+            page = place_marks(doc, page, marks)
+        if annots:
+            page = ready_to_draw(doc, page)
         if thin:
             page = _thin_lines(doc, page, path)
             pymupdf.TOOLS.set_graphics_min_line_width(1.0)   # width 0 = MuPDF's hairline, too faint alone: 1 px, solid
@@ -27,7 +32,9 @@ def w_render(path, pno, scale, annots, clip, gray, png, clear=False, thin=False)
         matrix = pymupdf.Matrix(scale, scale)
         sheet = pymupdf.Rect(0, 0, page.rect.width, page.rect.height)
         on_sheet = bool(annots) and annots != "outside"
-        if annots and c is not None and not sheet.contains(c) and workspace(page):
+        # whatever the clip asks for round the sheet: the app may have taken the last markup out of it (22 Dec 2026: such a page was
+        # drawn a little too large and out of place). Less than a point is the rounding of a sheet's size, not the grey round it.
+        if annots and c is not None and not (sheet + (-1.01, -1.01, 1.01, 1.01)).contains(c):
             page, c, sheet = _pasteboard(doc, page, c)
             if (clear or annots == "outside") and not gray:
                 pix = _clear_outside(page, matrix, c, sheet, on_sheet)
@@ -102,6 +109,208 @@ def page_label(page):
         return ""
 
 
+# ---- annotations made in other PDF programs (22 Dec 2026) ----------------------------------------------------------------
+# A PDF annotation carries its own finished look (/AP, the appearance stream): the frame, fonts, colours, arrow heads and
+# cloud bumps exactly as Bluebeam, Acrobat... drew them, and every PDF viewer shows that. From 14 Dec 2026 opening a PDF
+# deleted the annotations from the app's copy and drew them again from their basic data (type, points, colour), so callouts
+# lost their box and their text landed on the leader. Now they stay in the PDF and the page picture shows them; the app's
+# markup only points at one with its MARK_REF (see takeoff.native_offset), and the PDF object is changed only when the user
+# moves it, deletes it or makes it an app markup by changing its shape, look or text.
+MARK_REF = "SketsRef"   # written into the app's working copy only: Save takes it out again
+
+
+def drop_key(doc, xref, key):
+    """Takes a key out of a PDF object (xref_set_key(..., "null") leaves the key there with nothing in it)."""
+    import pymupdf
+    pymupdf.mupdf.pdf_dict_dels(pymupdf.mupdf.pdf_new_indirect(pymupdf._as_pdf_document(doc), xref, 0), key)
+
+
+def mark_refs(doc, page):
+    """{ref: xref} of the page's annotations that have a markup in the app."""
+    found = {}
+    for xref, *_ in page.annot_xrefs():
+        kind, value = doc.xref_get_key(xref, MARK_REF)
+        if kind == "string":
+            found[value] = xref
+    return found
+
+
+def place_marks(doc, page, marks):
+    """`marks` {ref: [dx, dy] moved by that much in visible points, or None = not in the PDF any more} applied to the page's
+    annotations in `doc`. The objects are edited directly: MuPDF's own annotation calls would draw the looks anew."""
+    refs = mark_refs(doc, page)
+    for ref, move in marks.items():
+        if move and ref in refs:
+            for xref in with_replies(doc, page, refs[ref]):
+                shift_annot(doc, page, xref, *move)
+    drop_annots(doc, page, [refs[ref] for ref, move in marks.items() if move is None and ref in refs])
+    return doc.reload_page(page)
+
+
+def clear_refs(doc):
+    """Takes the app's pointers out before a PDF is written for the user."""
+    for page in doc:
+        for xref in mark_refs(doc, page).values():
+            drop_key(doc, xref, MARK_REF)
+
+
+def shift_annot(doc, page, xref, dx, dy):
+    """Move an annotation by (dx, dy) visible points: its /Rect (the look goes with it) and the points of its shape."""
+    m = page.derotation_matrix * ~page.transformation_matrix
+    vx, vy = dx * m.a + dy * m.c, dx * m.b + dy * m.d
+
+    def moved(text):
+        turn = iter(range(10 ** 9))
+        return re.sub(r"[-+]?(?:\d+\.?\d*|\.\d+)", lambda n: "%.4f" % (float(n[0]) + (vy if next(turn) % 2 else vx)), text)
+    for key in ("Rect", "L", "CL", "Vertices", "QuadPoints", "InkList", "Path"):
+        kind, value = doc.xref_get_key(xref, key)
+        at = xref
+        while kind == "xref":   # the numbers are in an object of their own
+            at = int(value.split()[0])
+            value = doc.xref_object(at)
+            kind = "array" if value.lstrip().startswith("[") else "?"
+        if kind != "array":
+            continue
+        inner = [int(x) for x in re.findall(r"(\d+)\s+\d+\s+R", value)]   # /InkList [10 0 R 11 0 R]
+        for stroke in inner:
+            doc.update_object(stroke, moved(doc.xref_object(stroke)))
+        if not inner:
+            doc.xref_set_key(xref, key, moved(value)) if at == xref else doc.update_object(at, moved(value))
+
+
+def is_reply(doc, xref):
+    """A comment on another markup (/IRT, not /RT /Group). The PDF standard: shown in the comments list, not on the page."""
+    return doc.xref_get_key(xref, "Subtype")[1] == "/Text" and doc.xref_get_key(xref, "IRT")[0] == "xref" \
+        and doc.xref_get_key(xref, "RT")[1] != "/Group"
+
+
+def look_is_broken(doc, xref):
+    """The annotation says it has a look (/AP) but there is no drawing behind it (a missing or empty object)."""
+    if "AP" not in doc.xref_get_keys(xref) or doc.xref_get_key(xref, "Subtype")[1] in ("/Widget", "/Popup", "/Link"):
+        return False   # no look at all: MuPDF draws the markup itself ("/AP null" stops it from doing so)
+    kind, value = doc.xref_get_key(xref, "AP/N")
+    streams = [int(x) for x in re.findall(r"(\d+)\s+\d+\s+R", value)] if kind in ("xref", "dict") else []
+    if kind == "xref" and 0 < streams[0] < doc.xref_length() and not doc.xref_is_stream(streams[0]):   # a dictionary of states
+        streams = [int(x) for x in re.findall(r"(\d+)\s+\d+\s+R", doc.xref_object(streams[0]))]
+    return not any(0 < x < doc.xref_length() and doc.xref_is_stream(x) for x in streams)
+
+
+def ready_to_draw(doc, page):
+    """The page of an in-memory copy that is only drawn, its annotations as the PDF standard wants them shown: replies hidden
+    (MuPDF puts a note icon on the page for each one, no other viewer does), and a broken look taken out, so MuPDF draws the
+    markup from its own points, colour and width (it draws nothing at all for a broken one). Any edit needs the reload:
+    without it MuPDF forgets the looks it made for markups that have none."""
+    edited = False
+    for xref, *_ in page.annot_xrefs():
+        if is_reply(doc, xref):
+            doc.xref_set_key(xref, "F", "2")   # Hidden
+        elif look_is_broken(doc, xref):
+            drop_key(doc, xref, "AP")
+        else:
+            continue
+        edited = True
+    return doc.reload_page(page) if edited else page
+
+
+def with_replies(doc, page, xref):
+    """The annotation and the replies to it that have no markup in the app: other programs draw a reply's icon on its note."""
+    found = [xref]
+    for x, *_ in page.annot_xrefs():
+        kind, value = doc.xref_get_key(x, "IRT")
+        if kind == "xref" and int(value.split()[0]) in found and x not in found and doc.xref_get_key(x, "RT")[1] != "/Group" \
+                and doc.xref_get_key(x, MARK_REF)[0] != "string":
+            found.append(x)
+    return found
+
+
+def drop_annots(doc, page, xrefs):
+    """Take annotations out of the page, with their pop-up windows, replies and review states. Members of a group
+    (Bluebeam's Cloud+: a cloud that belongs to its callout) stay, on their own; MuPDF's delete_annot removes them too."""
+    gone, listed = set(xrefs), [xref for xref, *_ in page.annot_xrefs()]
+    if not gone:
+        return
+    link = lambda x, key: int(v.split()[0]) if (v := doc.xref_get_key(x, key)[1]).split(" ")[0].isdigit() else 0
+    size = -1
+    while size != len(gone):   # a reply to a reply goes too
+        size = len(gone)
+        for x in listed:
+            if x not in gone and link(x, "IRT") in gone and doc.xref_get_key(x, "RT")[1] != "/Group" or link(x, "Parent") in gone:
+                gone.add(x)
+    for x in listed:
+        if x not in gone and link(x, "IRT") in gone:
+            drop_key(doc, x, "IRT")
+            drop_key(doc, x, "RT")
+    kind, value = doc.xref_get_key(page.xref, "Annots")
+    if kind == "xref":
+        value = doc.xref_object(int(value.split()[0]))
+    doc.xref_set_key(page.xref, "Annots", re.sub(r"\b(\d+)\s+\d+\s+R\b", lambda n: "" if int(n[1]) in gone else n[0], value))
+
+
+def group_links(doc, hide, pages=None):
+    """PyMuPDF leaves out every annotation that points at another one (/IRT: Bluebeam's grouped markups, replies) when it
+    copies pages (insert_pdf, fullcopy_page): a client's 79 markups became 45. hide=True before the copy keeps the pointer
+    under another name, hide=False on the result puts it back."""
+    here, there = ("IRT", "SketsIRT") if hide else ("SketsIRT", "IRT")
+    for page in doc if pages is None else [doc[p] for p in pages]:
+        for xref, *_ in page.annot_xrefs():
+            kind, value = doc.xref_get_key(xref, here)
+            if kind == "xref":
+                doc.xref_set_key(xref, there, value)
+                drop_key(doc, xref, here)
+
+
+def copy_page(doc, number, to=-1):
+    """fullcopy_page (a page copied with its own content and annotations, before page `to`, -1 = at the end) that keeps grouped
+    markups and replies, each pointing at its partner on the copy."""
+    group_links(doc, True, [number])
+    old = [xref for xref, kind, _ in doc[number].annot_xrefs() if kind != 16]   # 16: pop-ups, which are not copied
+    doc.fullcopy_page(number, to)
+    copy = doc[len(doc) - 1 if to == -1 else to]
+    new = [xref for xref, *_ in copy.annot_xrefs()]
+    twin = dict(zip(old, new)) if len(old) == len(new) else {}
+    for xref in new:
+        doc.xref_set_key(xref, "P", f"{copy.xref} 0 R")   # else saving merges it with its twin and both pages share one markup
+        kind, value = doc.xref_get_key(xref, "SketsIRT")
+        if kind == "xref":
+            partner = twin.get(int(value.split()[0]))
+            drop_key(doc, xref, "SketsIRT")
+            if partner:
+                doc.xref_set_key(xref, "IRT", f"{partner} 0 R")
+    group_links(doc, False, [number if to == -1 or to > number else number + 1])
+
+
+def page_info(page, number):
+    """What the app keeps of a page of a drawing: its size as seen, its name, the area its markups use outside the sheet
+    (workspace) and the refs of the annotations that are markups in the app (natives)."""
+    info = {"page": number, "width": page.rect.width, "height": page.rect.height, "label": page_label(page)}
+    if area := workspace(page):
+        info["workspace"] = area
+    if refs := mark_refs(page.parent, page):
+        info["natives"] = list(refs)
+    return info
+
+
+def w_mark_picture(path, pno, ref, move, density):
+    """One annotation alone on a see-through background, for dragging it: ((x0, y0, x1, y1) where it is now, its raw
+    pixels), or None when it is not there."""
+    import pymupdf
+    with pymupdf.open(path) as doc:
+        page = doc[pno]
+        xref = mark_refs(doc, page).get(ref)
+        if not xref:
+            return None
+        if move:
+            shift_annot(doc, page, xref, *move)
+        doc.xref_set_key(page.xref, "Annots", f"[{xref} 0 R]")
+        doc.xref_set_key(page.xref, "Contents", "null")
+        page = ready_to_draw(doc, doc.reload_page(page))
+        box = (page.load_annot(xref).rect * page.rotation_matrix).normalize() + (-1, -1, 1, 1)
+        density = min(density, 2400 / max(box.width, box.height))
+        page, clip, _ = _pasteboard(doc, page, box)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(density, density), alpha=True, clip=clip)
+        return tuple(box), (pix.width, pix.height, pix.n, bytes(pix.samples))
+
+
 WORKSPACE_SKIP = ("Popup", "Link", "Widget")
 WORKSPACE_REACH = 4   # ponytail: annotations further than 4 sheet lengths off the sheet are left out of the workspace (one
                       # stray markup a mile away would shrink everything else to a dot); raise it if a real set needs more
@@ -117,6 +326,8 @@ def workspace(page):
     box, rm = pymupdf.Rect(0, 0, w, h), page.rotation_matrix
     for annot in page.annots() or []:
         if annot.type[1] in WORKSPACE_SKIP or annot.flags & (pymupdf.PDF_ANNOT_IS_HIDDEN | pymupdf.PDF_ANNOT_IS_NO_VIEW):
+            continue
+        if is_reply(page.parent, annot.xref):
             continue
         box |= annot.rect * rm
     reach = WORKSPACE_REACH * max(w, h)

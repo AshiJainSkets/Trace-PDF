@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from app import db
-from app.core import aec, drawing_snap, overlay, pipeline, rendering, takeoff, uploads
+from app.core import aec, drawing_snap, isolated, overlay, pipeline, rendering, takeoff, uploads
 
 PREVIEW_EDGE = 2600
 # View › Line weights, Ctrl+5 (user, 22 Dec 2026). False: the page viewers draw every line of the drawing 1 px wide
@@ -22,7 +22,7 @@ def thin_lines(thin=None):
 
 
 # ---- rendering ------------------------------------------------------------------------------------------------
-def preview(path, info, annots=True, gray=False, thin=None):
+def preview(path, info, annots=True, gray=False, thin=None, marks=None):
     # small pages (A4 reports) used to stop at 1 px per point, 842 px tall: soft on screen and blurred when zoomed
     # (8 December 2026). Now every page gets up to PREVIEW_EDGE px; an A4 page takes 0.10 s instead of 0.03 s.
     # 21 Dec 2026: a page with markups outside its sheet (info "workspace") is drawn with them, the grey showing round them
@@ -30,13 +30,14 @@ def preview(path, info, annots=True, gray=False, thin=None):
     x0, y0, x1, y1 = area or (0, 0, info["width"], info["height"])
     scale = min(4.0, PREVIEW_EDGE / max(x1 - x0, y1 - y0))
     return rendering.render_png(path, info["page"], scale, annots=_shown(info, annots), gray=gray, raw=True, clip=area, clear=True,
-                                thin=thin_lines(thin))
+                                thin=thin_lines(thin), marks=marks)
 
 
-def detail(path, info, box, density, annots=True, gray=False, thin=None):
+def detail(path, info, box, density, annots=True, gray=False, thin=None, marks=None):
+    # marks (22 Dec 2026): the PDF's own markups that were moved, deleted or restyled in the app (takeoff.native_marks)
     # raw pixels, not PNG (9 December 2026): widgets.image_from_png takes both
     return overlay.detail_png(path, info, box, density, annots=_shown(info, annots), gray=gray, raw=True, clear=True,
-                              thin=thin_lines(thin))
+                              thin=thin_lines(thin), marks=marks)
 
 
 def _shown(info, annots):
@@ -45,8 +46,13 @@ def _shown(info, annots):
     return "outside" if not annots and info.get("workspace") else annots
 
 
-def thumbnail(path, info, annots=True, px=190):
-    return rendering.thumbnail_png(path, info["page"], info, annots=annots, px=px)
+def thumbnail(path, info, annots=True, px=190, marks=None):
+    return rendering.thumbnail_png(path, info["page"], info, annots=annots, px=px, marks=marks)
+
+
+def mark_picture(path, page, ref, move, density):
+    """One of the PDF's own markups alone, for dragging it: ((x0, y0, x1, y1) where it is, raw pixels) or None."""
+    return isolated.call(isolated.w_mark_picture, str(path), page, ref, move, density)
 
 
 def snap_targets(path, page):
@@ -96,7 +102,11 @@ def open_takeoff(path):
            "opened": time.time(), "updated": time.time()}
     db.save_job(job_id, job)
     # 14 Dec 2026: the PDF's own markups (saved here before, or from Bluebeam / Acrobat) come back as markups you can select
+    # (22 Dec 2026: those of other programs stay in the PDF, which goes on drawing them; the page lists them as "natives")
     items, scales = aec.import_annots(stored, pages)
+    for item in items:
+        if item.get("native"):
+            pages[item["page"]].setdefault("natives", []).append(item["native"]["ref"])
     if items or scales:
         try:
             job = save_takeoff(job, scales, items)

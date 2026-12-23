@@ -8,7 +8,7 @@ the sheets, also where nobody commented; the list shows them under "Differences"
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QGraphicsLineItem,
                                QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsRectItem,
@@ -1033,8 +1033,10 @@ class MarkupTool(QWidget):
         if self.sync and not getattr(self, "_mirroring", False) and target.key:
             self._mirroring = True
             target.canvas.setTransform(source.canvas.transform())
-            centre = source.canvas.mapToScene(source.canvas.viewport().rect().center())
-            target.canvas.centerOn(centre)
+            middle = lambda canvas: QPointF(canvas.viewport().width() / 2, canvas.viewport().height() / 2)
+            centre = source.canvas.viewportTransform().inverted()[0].map(middle(source.canvas))
+            off = middle(target.canvas) - target.canvas.viewportTransform().map(centre)   # exact: centerOn is a pixel out
+            target.canvas.shift(off.x(), off.y())
             target.canvas.detail_timer.start()
             self._mirroring = False
 

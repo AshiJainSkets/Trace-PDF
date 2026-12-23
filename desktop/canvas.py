@@ -123,7 +123,7 @@ class PageLayer(QGraphicsItem):
         self.detail_density = 0
         self.opacity_value = 1.0
         self.white = colour is None
-        self.request = 0
+        self.request = self.loads = 0
         self.clip_x = None    # Split line view: draw only the part left of this scene x
         self.grey, self._greys = False, {}   # Markup Comparison "Highlight selected tag only": the page drawn in grey
         self.requested = False   # load() asked for the picture; unload() lets it go (page layouts, 18 Dec 2026)
@@ -212,13 +212,14 @@ class PageLayer(QGraphicsItem):
         the sharp tile is dropped and on_ready (refresh_detail) asks for a new one. Otherwise the page is white meanwhile."""
         self.requested = True
         self.request += 1
-        token = self.request
+        self.loads += 1   # its own number (22 Dec 2026): panning meanwhile asks for a tile, which threw the new page picture away
+        token = self.loads
         if not keep:
             self.preview = self.detail = None
             self.detail_box = None
 
         def done(image):
-            if token == self.request:
+            if token == self.loads:
                 self.preview = QPixmap.fromImage(image)
                 if keep:
                     self.detail = self.detail_box = None
@@ -231,6 +232,7 @@ class PageLayer(QGraphicsItem):
         """Let the pictures go (a page scrolled far off screen in a continuous layout); paint() shows white until load()."""
         self.requested = False
         self.request += 1   # a picture still being drawn for it is dropped when it arrives
+        self.loads += 1
         self.preview = self.detail = self.detail_box = None
         self._greys = {}
         self.update()
@@ -339,6 +341,7 @@ class PdfCanvas(QGraphicsView):
     # ---- content ----
     def set_layers(self, layers, page_rect, extent=None):
         """page_rect: what Fit page shows (scene coordinates); extent: every page laid out (page layouts), else page_rect."""
+        self.touched, self._turned = False, 0.0
         for layer in self.layers:
             self.scene().removeItem(layer)
         self.layers = layers
@@ -389,6 +392,8 @@ class PdfCanvas(QGraphicsView):
         (Fitting here used to undo a jump to a search match made while the page was still loading.)"""
         if self.find_focus and self.find_focus[0].scene() is self.scene():
             self._focus_mark()
+        elif self.touched:   # 22 Dec 2026: scrolled or zoomed while it was loading: the page jumped back to Fit page
+            self.refresh_detail()
         else:
             self.fit_all()   # the sheet, and the markups round it when it has some (21 Dec 2026)
 
@@ -447,19 +452,46 @@ class PdfCanvas(QGraphicsView):
         if scale > 0 and self.scale_factor() > 0:
             self.zoom_by(scale / self.scale_factor())
 
-    def show_top(self, rect):
-        """Scroll (same zoom) so `rect` (scene) starts at the top of the window, keeping the left-right place."""
+    # 22 Dec 2026 (user: "scrolling to move up or down the pages ... is moving"): every scroll and page turn goes through
+    # shift(), exact to the pixel. centerOn / mapToScene work in whole pixels, so each page turn pushed the sheet 1 px to the
+    # right, and turning pages that fit the window made them bounce up and down by a few pixels.
+    def on_screen(self, rect):
+        """Where a scene rect is in the window, in exact (not whole) pixels."""
+        return self.viewportTransform().mapRect(rect)
+
+    def shift(self, dx, dy):
+        """Move what is on screen by (dx, dy) window pixels."""
         scale = self.scale_factor() or 1
-        middle = self.mapToScene(self.viewport().rect().center())
-        self.centerOn(QPointF(middle.x(), rect.top() - 12 / scale + self.viewport().height() / scale / 2))
+        if dx or dy:
+            self.translate(dx / scale, dy / scale)
+
+    def settle(self):
+        """The page's corner on a whole screen pixel, so the sharp picture lands exactly on the one it replaces."""
+        if not self.page_rect.isEmpty() and not self.transform().isRotating():
+            corner, dpr = self.on_screen(self.page_rect).topLeft(), self.devicePixelRatioF()
+            self.shift(round(corner.x() * dpr) / dpr - corner.x(), round(corner.y() * dpr) / dpr - corner.y())
+
+    def show_top(self, rect, bottom=False):
+        """Scroll (same zoom) so `rect` (scene) starts at the top of the window, keeping the left-right place."""
+        at = self.on_screen(rect)
+        self.shift(0, self.viewport().height() - self.WHEEL_MARGIN - at.bottom() if bottom else self.WHEEL_MARGIN - at.top())
         self._changed()
 
     def show_bottom(self, rect):
         """Scroll (same zoom) so `rect` (scene) ends at the bottom of the window, keeping the left-right place."""
-        scale = self.scale_factor() or 1
-        middle = self.mapToScene(self.viewport().rect().center())
-        self.centerOn(QPointF(middle.x(), rect.bottom() + 12 / scale - self.viewport().height() / scale / 2))
-        self._changed()
+        self.show_top(rect, bottom=True)
+
+    def turn_to(self, rect, was, step):
+        """The page `rect` (scene) takes the place of the one that was at `was` (window pixels), at the same zoom: the same
+        middle left to right; a page that fits in the window the same middle up and down too, so turning pages of one size
+        moves nothing; a larger one shows its top (step > 0) or bottom."""
+        at, tall = self.on_screen(rect), self.viewport().height()
+        down = was.center().y() if was.top() >= -1 and was.bottom() <= tall + 1 else tall / 2   # the old one was all in view
+        self.shift(was.center().x() - at.center().x(), down - at.center().y() if at.height() <= tall else 0)
+        if at.height() > tall:
+            self.show_top(rect, bottom=step < 0)
+        else:
+            self._changed()
 
     def focus(self, points):
         if not points:
@@ -478,7 +510,7 @@ class PdfCanvas(QGraphicsView):
         whole = self.work_rect if self.outside() else self.page_rect   # Fit workspace must stay within reach
         fit = min(self.viewport().width() / max(1, whole.width()), self.viewport().height() / max(1, whole.height()))
         target = max(fit * .2, min(24.0, current * factor))
-        factor = target / current
+        factor, self.touched = target / current, True
         before = self.mapToScene(anchor)
         self.scale(factor, factor)
         after = self.mapToScene(anchor)
@@ -486,7 +518,9 @@ class PdfCanvas(QGraphicsView):
         self.translate(delta.x(), delta.y())
         self._changed()
 
-    def _changed(self):
+    def _changed(self, settle=True):
+        if settle:
+            self.settle()
         self.zoomed.emit(self.scale_factor())
         self.view_changed.emit()
         self.detail_timer.start()
@@ -501,6 +535,8 @@ class PdfCanvas(QGraphicsView):
 
     # ---- input ----
     turn_pages = False      # Review & Takeoff's Single page / Facing layouts: the wheel goes on to the next page
+    touched = False         # the user scrolled or zoomed since the page was put on screen (first_view)
+    _turned = 0.0           # wheel notches collected at the page's edge towards the next page turn
     scroll_bounds = None    # scene rect the wheel scrolls within (Continuous: every page); None = page_rect
     WHEEL_MARGIN = 12       # px of grey left round the page when the wheel stops at its edge (as show_top / show_bottom)
 
@@ -523,26 +559,32 @@ class PdfCanvas(QGraphicsView):
     def scroll_by(self, notches_x, notches_y):
         """Wheel notches to screen pixels (+ = towards the top / left of the page), kept inside the page (scroll_bounds)."""
         view = self.viewport().rect()
-        step = max(40.0, view.height() * .12)
-        move_x, move_y = notches_x * step, notches_y * step
+        step, dpr = max(40.0, view.height() * .12), self.devicePixelRatioF()
+        move_x, move_y = asked = [round(v * step * dpr) / dpr for v in (notches_x, notches_y)]   # whole screen pixels
+        self.touched = True
         bounds = self.scroll_bounds if self.scroll_bounds is not None else self.work_rect if self.outside() else self.page_rect
         if bounds is not None and not bounds.isEmpty():
-            page, margin = self.mapFromScene(bounds).boundingRect(), self.WHEEL_MARGIN
+            page, margin = self.on_screen(bounds), self.WHEEL_MARGIN
             if move_y:
                 room = page.bottom() - (view.height() - margin) if move_y < 0 else margin - page.top()
-                if room <= 1:
+                if room <= 1 or page.height() <= view.height():   # a page that is all in view has nothing to scroll (22 Dec 2026)
                     move_y = 0
                     if self.turn_pages:
-                        self.page_turn.emit(1 if notches_y < 0 else -1)
+                        # one whole notch turns one page: a touchpad or fine wheel sends many small steps, each turned a page
+                        self._turned = notches_y + (self._turned if self._turned * notches_y > 0 else 0)
+                        if abs(self._turned) >= .999:
+                            self._turned = 0.0
+                            self.page_turn.emit(1 if notches_y < 0 else -1)
                         return
+                else:
+                    self._turned = 0.0
                 move_y = max(move_y, -room) if move_y < 0 else min(move_y, room)
             if move_x:
                 room = page.right() - (view.width() - margin) if move_x < 0 else margin - page.left()
                 move_x = 0 if room <= 1 else max(move_x, -room) if move_x < 0 else min(move_x, room)
         if move_x or move_y:
-            scale = self.scale_factor() or 1
-            self.translate(move_x / scale, move_y / scale)
-            self._changed()
+            self.shift(move_x, move_y)
+            self._changed(settle=[move_x, move_y] != asked)   # stopped at the page's edge: not a whole pixel
 
     def _pan_button(self, event):
         return event.button() in (Qt.MiddleButton, Qt.RightButton) or (
@@ -559,9 +601,9 @@ class PdfCanvas(QGraphicsView):
     def mouseMoveEvent(self, event):
         if self._drag:
             last, button, start = self._drag
-            delta = (event.position() - last) / self.scale_factor()
-            self.translate(delta.x(), delta.y())
-            self._drag = (event.position(), button, start)
+            delta = event.position() - last
+            self.shift(delta.x(), delta.y())
+            self._drag, self.touched = (event.position(), button, start), True
             self.view_changed.emit()
             self.detail_timer.start()   # sharpen whenever the hand pauses, not only after letting go (9 December 2026)
             return
@@ -656,12 +698,13 @@ LAYOUTS = {"single": "Single page", "continuous": "Continuous", "facing": "Facin
 PAGE_GAP = 24   # points between pages
 
 
-def layout_pages(sizes, mode, current):
+def layout_pages(sizes, mode, current, sheets=None):
     """Where the pages that `mode` shows around page `current` sit in the scene: {page: (x, y)} for sizes [(w, h), ...].
     single: the page alone at (0, 0); facing: its pair side by side; continuous: every page in one column; cfacing:
     every pair, a pair to a row. Columns are centred on x = 0 and a pair meets there; a row's pages are centred on it.
     A size may also be a page's work_box (x0, y0, x1, y1): the whole area is laid out (markups round the sheet get their
-    room, 21 Dec 2026) and (x, y) is still where the sheet's top left corner goes."""
+    room, 21 Dec 2026) and (x, y) is still where the sheet's top left corner goes. `sheets` [(w, h), ...]: a column is then
+    centred on the sheets themselves (22 Dec 2026: on the whole areas, so the sheets stepped left and right)."""
     if not sizes:
         return {}
     if mode == "single":
@@ -678,7 +721,7 @@ def layout_pages(sizes, mode, current):
         for side, p in enumerate(row):
             w, h = sizes[p]
             x = -w / 2 if not pairs else (-PAGE_GAP / 2 - w if side == 0 else PAGE_GAP / 2)
-            places[p] = (x - boxes[p][0], top + (height - h) / 2 - boxes[p][1])
+            places[p] = (-sheets[p][0] / 2 if sheets and not pairs else x - boxes[p][0], top + (height - h) / 2 - boxes[p][1])
         top += height + PAGE_GAP
     return places
 

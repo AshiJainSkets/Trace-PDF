@@ -115,7 +115,7 @@ def layer_png(path, page, raw=False, thin=False):
     return render_png(path, page["page"], _scale(page), annots=False, gray=True, raw=raw, thin=thin)
 
 
-def detail_png(path, page, box, scale, *, annots=False, gray=True, raw=False, clear=False, thin=False):
+def detail_png(path, page, box, scale, *, annots=False, gray=True, raw=False, clear=False, thin=False, marks=None):
     left, top, right, bottom = box
     width, height = (right - left) * scale, (bottom - top) * scale
     # the sheet, or the sheet with the markups round it (workspace, 21 Dec 2026)
@@ -128,7 +128,7 @@ def detail_png(path, page, box, scale, *, annots=False, gray=True, raw=False, cl
         or width * height > MAX_DETAIL_PIXELS
     ):
         raise ValueError("Detail region is outside the sheet or exceeds the render limit.")
-    return render_png(path, page["page"], scale, annots=annots, clip=box, gray=gray, raw=raw, clear=clear, thin=thin)
+    return render_png(path, page["page"], scale, annots=annots, clip=box, gray=gray, raw=raw, clear=clear, thin=thin, marks=marks)
 
 
 def alignment(job, earlier_page, revised_page):
